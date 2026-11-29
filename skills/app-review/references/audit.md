@@ -47,5 +47,7 @@ yes or no. Fix every no before submitting, or say in the notes why it is a no.
 
 - [ ] Name, subtitle and description make no claim the app cannot back and name no other product.
 - [ ] Screenshots are the app as it runs, not mockups of features that do not exist.
+- [ ] The product page header and search results asset are placed on every localization (`app-screenshots`, "Creative assets"), show only what this build does, and carry no prices, claims or other platforms.
 - [ ] Age rating and content questionnaire answered honestly.
 - [ ] The version's "what's new" text is true.
+- [ ] The version can be added to a review submission. When App Store Connect answers "not in valid state", the reason is in the API response's `meta.associatedErrors`, not in the console message (2026-11: the mainland China compliance declarations blocked a submission there; answer them or take China out of availability).

@@ -1,0 +1,105 @@
+<!doctype html>
+<!--
+  The starting layout for an app's two App Store creative assets (product page
+  header, search results). Copy it next to the app's art, e.g.
+  apps/<slug>/distribution/app-store/creative-assets/creative.html, fill the
+  three slots, and render it with ../scripts/render-creative.mjs.
+
+  One page draws every size: it is opened as
+  ?asset=header&w=3840&h=1646&sx=..&sy=..&sw=..&sh=..&lang=en
+  and lays everything out against the safe area box (sx, sy, sw, sh), in
+  pixels. Add &guides=1 to see the box while designing.
+
+  Slots, all optional except the hero:
+  - .field: the ground. Bleeds to every edge; may carry decoration that is
+    allowed to be cropped (rings, a texture, the app's colour field).
+  - .hero: the one thing the asset is about, the app's own object or screen.
+    Stays inside the safe area.
+  - .aside: a second real element (a widget, a Live Activity, a device) that
+    supports the hero. Also inside the safe area.
+  - .words: a short phrase, only when it adds something the picture cannot
+    say. Per locale in WORDS below; leave a locale out for no text.
+
+  Rules (references/store-assets.md): no alpha (the renderer flattens), no
+  prices, URLs, logos of other platforms or award claims, nothing a 4+ rating
+  would not show, localised text, focal point inside the safe area.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Creative asset</title>
+    <style>
+      :root {
+        --field: #f4f2ee;
+        --ink: #1b1b1b;
+      }
+      html,
+      body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--field);
+      }
+      .field {
+        position: absolute;
+        inset: 0;
+      }
+      .safe {
+        position: absolute;
+        left: calc(var(--sx) * 1px);
+        top: calc(var(--sy) * 1px);
+        width: calc(var(--sw) * 1px);
+        height: calc(var(--sh) * 1px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: calc(var(--sh) * 0.08px);
+      }
+      .hero {
+        height: 92%;
+        object-fit: contain;
+      }
+      .aside {
+        height: 60%;
+        object-fit: contain;
+      }
+      .words {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        text-align: center;
+        color: var(--ink);
+        font: 600 calc(var(--sh) * 0.09px) / 1.1 ui-rounded, system-ui, sans-serif;
+      }
+      .guides .safe {
+        outline: 4px dashed #ff2d55;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="field"></div>
+    <div class="safe">
+      <img class="hero" src="hero.png" alt="" />
+      <img class="aside" src="aside.png" alt="" />
+      <div class="words"></div>
+    </div>
+    <script type="module">
+      const WORDS = { en: '', de: '' }
+
+      const q = new URLSearchParams(location.search)
+      const root = document.documentElement
+      for (const k of ['w', 'h', 'sx', 'sy', 'sw', 'sh']) root.style.setProperty(`--${k}`, q.get(k) ?? '0')
+      root.lang = q.get('lang') ?? 'en'
+      if (q.get('guides')) root.classList.add('guides')
+      document.querySelector('.words').textContent = WORDS[root.lang] ?? ''
+      for (const img of document.querySelectorAll('img')) {
+        img.addEventListener('error', () => img.remove())
+      }
+      await Promise.all([...document.images].map((i) => i.decode().catch(() => i.remove())))
+      await document.fonts.ready
+      window.creativeReady = true
+    </script>
+  </body>
+</html>

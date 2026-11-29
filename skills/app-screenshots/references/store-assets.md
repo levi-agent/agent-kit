@@ -50,32 +50,58 @@ in eas-cli checks pixel sizes, so read the sets back after every push
 (`eas metadata:pull`, or the API). eas-cli has no Duo display type at all; Duo
 screenshots go up by hand in App Store Connect for now.
 
-## Product page header (new, iOS 27)
+## Creative assets: product page header and search results
 
-From [creative assets specifications](https://developer.apple.com/help/app-store-connect/reference/app-information/creative-assets-specifications)
-and [managing assets](https://developer.apple.com/help/app-store-connect/manage-app-information/manage-your-app-store-assets):
+Two optional images per localization, new with iOS/iPadOS 27, made by default for every iOS
+submission. From [creative assets specifications](https://developer.apple.com/help/app-store-connect/reference/app-information/creative-assets-specifications)
+and [managing assets](https://developer.apple.com/help/app-store-connect/manage-app-information/manage-your-app-store-assets),
+checked against the App Store Connect API's own spec list (`GET /v1/appAssetLibraryRefData`),
+2026-11-29:
 
-- Optional, shown at the top of the product page on iOS/iPadOS 27 and later.
-- Image: 21:9 at 3840x1646 (`.png`/`.jpg`), or 16:9 at 5244x2950 (`.png`). No alpha.
-- Video: 21:9 at 3840x1646, 5 to 30 s, 30 or 60 fps, loops, muted until the viewer unmutes.
-- Uploaded under the version's Product Page Information ("Header and Search
-  Results") or through the new Asset Library; usable on custom product pages and
-  in product page optimization tests.
-- Apple's guidance: one clear idea, focal point centred inside the template's
-  safe area, text only as a short phrase that adds to the image, localized.
+| Asset | Size | Art safe area (x, y, w, h) | API placement type |
+|---|---|---|---|
+| Product page header | 3840x1646, 21:9, PNG | 1097, 493, 1646x661 | `PRODUCT_PAGE_HEADER_ASSET` |
+| Search results | 3840x2560, 3:2, PNG/JPG | 836, 765, 2168x1030 | `APP_STORE_SEARCH_RESULTS_ASSET` |
+| Search results, smallest | 1920x1280, 3:2 | 418, 383, 1084x515 (the above halved) | same |
+| Universal | 5244x2950, 16:9, PNG | 1921, 660, 1402x962 (not centred vertically) | either |
 
-## Search result asset (new)
+- **No alpha** in any of them. Video exists too (header 3840x1646, search 3:2, both loop muted);
+  `video` makes those.
+- **The safe area is what every crop keeps.** Apple shows the image cut to different
+  orientations and devices; only the art safe area survives all of them. The focal point and any
+  words sit inside it; outside it only ground that may be cut. Each size has its own safe area, so
+  each is laid out, never scaled from another.
+- **Where they show:** the header at the top of the product page; the search asset in search
+  results. Without a search asset, search shows in-app events, previews and up to three
+  screenshots, which is why frames 1 to 3 still have to work as a group. Both are usable on custom
+  product pages and in product page optimization tests.
+- **What to show:** one idea, the app's own hero: the real thing a person does in it (the object
+  they play, the screen they act on, a widget or Live Activity rendered from its real layout),
+  drawn with the app's own renderer, not a mockup. The same story as screenshot 1. Little or no
+  text; if any, a short phrase in every listing language. The listing rules below apply.
 
-- Optional 3:2 image or video, 1920x1280 up to 3840x2560; video is always muted.
-- Without one, search shows in-app events, previews and up to three screenshots,
-  which is why frames 1 to 3 still have to work as a group.
-- Apple's guidance: make the app's purpose obvious at a glance; show the real
-  experience.
+**Render path.** Start from `templates/creative-asset.html`: a landscape page that reads the size
+and safe area from its query (`?asset=&w=&h=&sx=&sy=&sw=&sh=&lang=`), lays the hero out inside the
+safe area and sets `window.creativeReady = true` once it has drawn. `&guides=1` outlines the safe
+area while designing. Then:
 
-The compositors here make screenshots only. A header or search asset is a
-landscape composition with a centred focal point, so it is designed (or built
-with `compose-artboards.mjs` adapted to the canvas), not cropped from a
-portrait frame.
+```bash
+node <skill>/scripts/render-creative.mjs --page <app>/creative.html --out <dir> \
+  --name <app> --locales en,de --sheet <dir>/contact-sheet.png
+```
+
+It renders header, search, search-small and universal per locale as `<name>-<size>-<lang>.png`,
+flattened and size-checked, plus a contact sheet with each safe area dashed. Look at the sheet
+before anything is uploaded.
+
+**Upload.** The API takes them: reserve `POST /v1/appAssetLibraryImages` (`fileName`, `fileSize`,
+`category: CREATIVE_ASSETS`, relationship `assetLibrary` = the app id), PUT the upload operations,
+`PATCH uploaded: true` **without** `sourceFileChecksum` (refused there), wait until the image
+leaves `PROCESSING`, then `POST /v1/appAssetLibraryPlacements` with the placement type,
+`placementGroup: DEFAULT_PROFILE` and the `appStoreVersionLocalization`. A placement cannot be
+edited: delete it (and its image) and place again. `GET
+/v1/appStoreVersionLocalizations/{id}/placements` reads them back; `?include=image` on a placement
+gives the file name. `eas metadata` does not know these assets.
 
 ## Rules for every asset
 

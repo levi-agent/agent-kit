@@ -162,6 +162,13 @@ form. Lint it: the command reports the exact field it dislikes.
 URLs resolve; `pnpm store:urls <slug>` does, and a dead `supportUrl` is a
 guideline 1.5 rejection.
 
+**Creative assets go with every submission**: a product page header
+(3840x1646) and a search results asset (3840x2560) per listing language, from
+the `app-screenshots` skill (`templates/creative-asset.html`,
+`scripts/render-creative.mjs`, "Creative assets" in its
+`references/store-assets.md`). `eas metadata` does not carry them; they are
+placed per localization through the App Store Connect API.
+
 ## 7. The in-app purchase is not covered by eas metadata
 
 `eas metadata` syncs the listing and **not** the purchase. Create it through the App Store
@@ -340,7 +347,7 @@ it('never ships a pattern outside the safe range', () => {
 2. App record in App Store Connect. Note the numeric id, it is `ascAppId`.
 3. `eas init`, then `eas credentials` with the API key.
 4. Create the purchase (the repo's IAP script, or App Store Connect), then set the price tier by hand.
-5. `pnpm --filter <slug>-mobile metadata:push`.
+5. `pnpm --filter <slug>-mobile metadata:push`, then place the header and search results creative assets (`app-screenshots`).
 6. `eas build --profile development`, install on a device, and work through the
    native checklist. **Expect to fix things here.**
 7. `eas build --profile production`, then `eas submit`.

@@ -1,7 +1,7 @@
 ---
 name: app-screenshots
 description: >-
-  App Store screenshots for an Expo app: concept, simulator captures, then offline frames at Apple's sizes from six layout templates (hero object, tilted device, panorama, feature callout, before and after, honest proof). Use for App Store screenshots, listing images, a regenerated set, or an IAP review screenshot.
+  App Store screenshots for an Expo app: concept, simulator captures, then offline frames at Apple's sizes from six layout templates (hero object, tilted device, panorama, feature callout, before and after, honest proof), plus the header and search results creative assets. Use for App Store screenshots, listing images, a regenerated set, or an IAP review screenshot.
 ---
 
 # App Store screenshots
@@ -66,6 +66,12 @@ the product page header and search result assets. In short:
 
 `"sizes": ["6.3", "6.9", "6.7"]` renders all three phone sizes from one caption list. Up to 10
 frames per set. No iPad set if `supportsTablet` is false in the app config.
+
+**Creative assets, by default with every set.** Each listing language also gets a product page
+header (3840x1646) and a search results asset (3840x2560, 1920x1280), plus the 5244x2950 universal
+one: landscape, the hero inside Apple's art safe area, little or no text. Build them from
+`templates/creative-asset.html` with `scripts/render-creative.mjs`; sizes, safe areas, what to show
+and the API upload are in `references/store-assets.md` ("Creative assets").
 
 ## 3. Capture the screens
 
@@ -260,6 +266,8 @@ so every locale shares file names.
 ## Before uploading
 
 - Every file at its class's exact size, RGB, no alpha; at least one `6.3` set.
+- A header and a search results asset per listing language, the contact sheet checked: nothing
+  that matters outside the dashed safe area.
 - `references/concepts.md`'s review checklist passes, including the `--sheet` test.
 - One visual language across the set: same ground, type and accent; layouts may vary.
 - Every figure, rating and review on a frame has a source you could show App Review.
@@ -285,6 +293,10 @@ relative to the package that holds that file:
   and read the sets back after a push. Duo has no display type in eas-cli yet and goes up by hand.
 - **`eas metadata:lint` does not check that the listing's URLs resolve.** A dead `supportUrl` is
   a guideline 1.5 rejection: run the repo's URL check before pushing.
+- **Creative assets do not go through `eas metadata`.** Upload them into the app's asset library
+  and place them per localization through the App Store Connect API (steps in
+  `references/store-assets.md`), from a repo script that reports by default and writes only under
+  `--apply`, and read the placements back.
 
 The icon is its own job (the `scaffold` skill), the listing text is `aso`, and the repo's ship
 checklist covers everything around both before a store build.

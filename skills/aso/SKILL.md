@@ -136,7 +136,9 @@ The fields get the listing found; the first three screenshots decide whether any
 
 The listing is judged together with:
 
-- `app-screenshots`: the images convert; the metadata only gets the listing seen.
+- `app-screenshots`: the images convert; the metadata only gets the listing seen. That includes the
+  two creative assets per language, the product page header and the search results asset: the
+  search asset replaces the first three screenshots in search results when it is set.
 - `unslop` on the description, which a person reads and nobody indexes. Name and subtitle are copy (`copywriting`).
 - A check that every listing URL resolves. A dead support URL is a rejection, and `eas metadata:lint` does not look.
 - The repo's ship or release checklist for everything around the listing.
