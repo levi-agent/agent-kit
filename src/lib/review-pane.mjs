@@ -6,7 +6,8 @@
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { merge, render } from './review.mjs'
+import { postReview } from './pr-review.mjs'
+import { byRepo, forRepos, merge, render } from './review.mjs'
 
 const ESC = '\x1b'
 const STYLE = {
@@ -37,7 +38,8 @@ export function keys(chunk) {
 
 /**
  * One key against the pane's state. `act` does the outside work:
- * { review(item), approve(item), back(item, text), open(url), copy(url), skip(item), board(), refresh(), quit() }.
+ * { review(item), approve(item), back(item, text), prReview(item, kind, text), open(url), copy(url), skip(item), board(), refresh(), quit() }.
+ * On a GitHub row, a (after y), c and b post a review in the owner's name (prReview: approve, comment, changes).
  * Returns nothing; changes `s`.
  */
 export function onKey(s, key, act, page = 10) {
@@ -47,8 +49,19 @@ export function onKey(s, key, act, page = 10) {
     s.mode = 'list'
     return
   }
+  // A confirm or a field acts on the row it was opened on (s.target), never on whatever a refresh put under the
+  // cursor since: if that row left the list, nothing is sent.
+  if ((s.mode === 'confirm' || s.mode === 'input') && !targetOf(s)) {
+    if (s.mode === 'confirm' || key === 'enter' || key === 'esc') return closeGone(s)
+  }
   if (s.mode === 'confirm') {
+    const it = targetOf(s)
     s.mode = 'list'
+    s.target = null
+    if ((key === 'y' || key === 'Y') && it?.kind === 'pr') {
+      const r = act.prReview(it, 'approve', '')
+      return r.ok ? say(r.line) : say(`${it.key}: not approved: ${r.error}`, 'warn')
+    }
     if (key === 'y' || key === 'Y') {
       act.approve(it)
       say(`${it.key}: approving…`)
@@ -56,12 +69,19 @@ export function onKey(s, key, act, page = 10) {
     return
   }
   if (s.mode === 'input') {
-    if (key === 'esc') Object.assign(s, { mode: 'list', input: '' }) && say('Nothing sent.', 'dim')
+    const it = targetOf(s)
+    if (key === 'esc') Object.assign(s, { mode: 'list', input: '', target: null }) && say('Nothing sent.', 'dim')
     else if (key === 'enter') {
       const text = s.input.trim()
       s.mode = 'list'
       s.input = ''
+      s.target = null
       if (!text) return say('Nothing sent.', 'dim')
+      if (it?.kind === 'pr') {
+        const kind = s.inputFor === 'comment' ? 'comment' : 'changes'
+        const r = act.prReview(it, kind, text)
+        return r.ok ? say(r.line) : say(`${it.key}: not posted: ${r.error}`, 'warn')
+      }
       const r = act.back(it, text)
       r.ok ? say(`${it.key}: sent back to its agent.`) : say(`${it.key}: not sent: ${r.error}`, 'warn')
     } else if (key === 'backspace') s.input = s.input.slice(0, -1)
@@ -114,25 +134,48 @@ export function onKey(s, key, act, page = 10) {
       s.showSkipped = !s.showSkipped
       act.refresh(true)
       return
+    case 'R':
+      if (!s.repos?.length) return say('This pane shows every repo already (no review.repos).', 'dim')
+      s.allRepos = !s.allRepos
+      act.refresh(true)
+      return say(s.allRepos ? 'All repos.' : `Only ${s.repos.join(', ')}.`, 'dim')
     case 'g':
       return act.board()
   }
   if (!it) return
+  // Enter copies the row's link: the owner often works from a herdr client, away from the screen a browser
+  // would open on. The copy reaches his clipboard by OSC 52 (act.copy).
+  if (key === 'enter') {
+    const url = linkOf(it)
+    if (!url) return say(`${it.key}: no link to copy (a bug of the list).${it.kind === 'pr' ? '' : ' p opens the brief in Plannotator.'}`, 'warn')
+    act.copy(url)
+    return say(`Copied ${url}`)
+  }
   if (it.kind === 'pr') {
     // A PR opens in the browser; nothing approves, sends back or repairs from here.
-    if (key === 'enter' || key === 'p') {
+    if (key === 'p') {
       act.open(it.url)
       return say(`${it.key}: opened in the browser. Approve it on GitHub.`)
     }
-    if (key === 'a' || key === 'b' || key === 'f') return say('A PR is approved on GitHub, not here: ⏎ opens it.', 'warn')
+    // A review in his name: a asks first; c and b take one line (comment, request changes).
+    if (key === 'a') {
+      Object.assign(s, { mode: 'confirm', target: it.id, targetKey: it.key })
+      return
+    }
+    if (key === 'c' || key === 'b') {
+      Object.assign(s, { mode: 'input', input: '', inputFor: key === 'c' ? 'comment' : 'changes', target: it.id, targetKey: it.key })
+      return
+    }
+    if (key === 'f') return say('f repairs a task approved but not building.', 'dim')
   }
-  if (key === 'enter' || key === 'p') {
+  if (key === 'c') return say('c comments on a GitHub PR; b sends this back to its agent.', 'dim')
+  if (key === 'p') {
     const r = act.review(it)
     return r.ok ? say(`${it.key}: open for review in a new tab.`) : say(r.error, 'warn')
   }
   if (key === 'a') {
     if (it.kind === 'stuck') return say(`${it.key} is approved already: f repairs its build.`, 'warn')
-    s.mode = 'confirm'
+    Object.assign(s, { mode: 'confirm', target: it.id, targetKey: it.key })
     return
   }
   if (key === 'f') {
@@ -142,8 +185,7 @@ export function onKey(s, key, act, page = 10) {
   }
   if (key === 'b') {
     if (it.kind === 'stuck') return say(`${it.key} is approved already: nothing to send back.`, 'warn')
-    s.mode = 'input'
-    s.input = ''
+    Object.assign(s, { mode: 'input', input: '', inputFor: 'back', target: it.id, targetKey: it.key })
     return
   }
   if (/^[1-9]$/.test(key)) {
@@ -166,6 +208,20 @@ export function onKey(s, key, act, page = 10) {
   }
 }
 
+/** The row a confirm or a field was opened on, if it is still in the list (an older state without a target: the selected row). */
+export const targetOf = (s) => (s.target ? s.items.find((x) => x.id === s.target) ?? null : s.items[s.sel] ?? null)
+
+/** That row left the list (a refresh): close the confirm or the field, send nothing, say so. */
+export function closeGone(s) {
+  Object.assign(s, { mode: 'list', input: '', status: `${s.targetKey || 'That row'} left the list (refreshed): nothing was sent.`, statusStyle: 'warn', target: null })
+}
+
+/** The link Enter copies: a row's first link (for a spec, its brief on GitHub), a PR's own URL. */
+export const linkOf = (it) => it?.links?.[0]?.url || (it?.kind === 'pr' ? it.url : '') || ''
+
+/** OSC 52: the terminal (and a herdr client attached from elsewhere) puts the text on its own clipboard. */
+export const osc52 = (text) => `${ESC}]52;c;${Buffer.from(String(text), 'utf8').toString('base64')}\x07`
+
 /** A line for the terminal: its style, a hyperlink (OSC 8) when it is part of a link, the rest cleared. */
 export function paint(line) {
   const text = line.url ? `${ESC}]8;;${line.url}${ESC}\\${line.t}${ESC}]8;;${ESC}\\` : line.t
@@ -185,9 +241,9 @@ const writeJson = (p, v) => {
 }
 
 /** Run the pane until q. deps come from src/review.mjs. waitingPrs() is async: { items, errors }. */
-export async function runPane({ waiting, waitingPrs, data, STATE, statusFile, skipsFile, approveDetached, openForReview, sendBack, board }) {
+export async function runPane({ waiting, waitingPrs, data, STATE, statusFile, skipsFile, approveDetached, openForReview, sendBack, board, owner = '', repos = [] }) {
   const out = process.stdout
-  const s = { items: [], sel: 0, scroll: 0, mode: 'list', input: '', status: '', showSkipped: false, skipped: 0, prNote: waitingPrs ? 'PRs: loading from GitHub…' : '' }
+  const s = { owner, repos, allRepos: false, otherRepos: 0, items: [], sel: 0, scroll: 0, mode: 'list', input: '', status: '', showSkipped: false, skipped: 0, prNote: waitingPrs ? 'PRs: loading from GitHub…' : '' }
   let statuses = {}
   const opener = process.platform === 'darwin' ? ['open'] : ['xdg-open']
   const copier = process.platform === 'darwin' ? ['pbcopy'] : ['xclip', '-selection', 'clipboard']
@@ -226,11 +282,17 @@ export async function runPane({ waiting, waitingPrs, data, STATE, statusFile, sk
       Object.assign(s, { status: e.message, statusStyle: 'warn' })
       return
     }
+    // This pane's repos (R: all), grouped by repo when more than one shows.
+    const scoped = forRepos(all, s.allRepos ? [] : s.repos)
+    s.otherRepos = scoped.hidden
+    all = scoped.items
     const skips = readJson(skipsFile, {})
-    const shown = s.showSkipped ? all : all.filter((it) => skips[it.id] !== it.hash)
+    const shown = byRepo(s.showSkipped ? all : all.filter((it) => skips[it.id] !== it.hash))
     s.skipped = all.length - shown.length
     s.items = shown
-    const i = shown.findIndex((it) => it.id === keep)
+    // An open confirm or field whose row is gone closes here, before it is drawn over another row.
+    if ((s.mode === 'confirm' || s.mode === 'input') && s.target && !targetOf(s)) closeGone(s)
+    const i = shown.findIndex((it) => it.id === (s.target ?? keep))
     s.sel = i >= 0 ? i : Math.min(s.sel, Math.max(0, shown.length - 1))
     readStatuses()
   }
@@ -261,8 +323,29 @@ export async function runPane({ waiting, waitingPrs, data, STATE, statusFile, sk
       readStatuses()
       return r
     },
+    // A review in the owner's name: only from here, on his keypress (src/lib/pr-review.mjs says how it is guarded).
+    prReview: (it, kind, text) => {
+      s.status = 'Posting to GitHub…'
+      draw()
+      const r = postReview(it, kind, text, {
+        owner,
+        env: process.env,
+        tty: { stdinTTY: Boolean(process.stdin.isTTY), stdoutTTY: Boolean(out.isTTY) },
+        run: (a, env) => spawnSync('gh', a, { encoding: 'utf8', env, timeout: 60 * 1000 }),
+      })
+      if (r.ok) writeJson(statusFile(it.id), { ok: true, short: { approve: 'apprvd', comment: 'cmnt', changes: 'chngs' }[kind], line: r.line, at: Date.now() })
+      readStatuses()
+      // The row changes on GitHub: read the PRs again (an approved one leaves the list).
+      if (r.ok) loadPrs()
+      return r
+    },
     open: (url) => spawnSync(opener[0], [...opener.slice(1), url], { stdio: 'ignore' }),
-    copy: (url) => spawnSync(copier[0], copier.slice(1), { input: url }),
+    // OSC 52 for the clipboard of whoever looks at the pane (a herdr client on another machine); the local
+    // clipboard (pbcopy, xclip) as the fallback, for a terminal that drops OSC 52.
+    copy: (url) => {
+      out.write(osc52(url))
+      spawnSync(copier[0], copier.slice(1), { input: url })
+    },
     skip: (it) => {
       const skips = readJson(skipsFile, {})
       skips[it.id] = it.hash

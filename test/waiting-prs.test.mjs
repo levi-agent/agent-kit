@@ -280,18 +280,19 @@ describe('the screen: PRs next to designs', () => {
     assert.match(t, /- gate path: apps\/care\/a\.ts/)
     assert.match(t, /CI green/)
     assert.match(t, /Adds a button\. It could double-charge\. Revert it\./)
-    assert.match(t, /Approval stays on GitHub/)
+    assert.match(t, /web#7 · web · open 3h · approve on GitHub/)
+    assert.match(t.replace(/\s+/g, ' '), /Approve it on GitHub: a approves it here as you \(it asks first\), c comments, b requests changes; ⏎ copies its link, o opens it\./)
     assert.doesNotMatch(t, /approve \+ build/, 'no approve key for a PR')
-    assert.match(t, /open the PR in the browser/)
+    assert.match(t.replace(/\s+/g, ' '), /⏎ copy the URL a approve on GitHub c comment b request changes 1\/o\/p open in the browser/)
   })
 
-  it('says what is missing: no sentences, failing CI, a draft to mark ready', () => {
+  it('says what is missing: no sentences, failing CI; a draft (the board opens PRs as drafts) is simply approved on GitHub', () => {
     const t = text({ items: [prItem({ body: '', isDraft: true, statusCheckRollup: [{ name: 'tests', status: 'COMPLETED', conclusion: 'FAILURE' }] })], sel: 0 })
     assert.match(t, /No gate-reviewer sentences/)
     assert.match(t, /CI failing: tests/)
-    assert.match(t, /DRAFT/)
-    assert.match(t, /Mark it ready/)
-    assert.match(t, / draft /)
+    assert.doesNotMatch(t, /DRAFT|[Mm]ark it ready|gh pr ready/, 'nothing asks him to mark a draft ready')
+    assert.match(t.replace(/\s+/g, ' '), /Approve it on GitHub: a approves it here as you \(it asks first\), c comments, b requests changes; ⏎ copies its link, o opens it\. GitHub shows it as a draft; approve it all the same\./)
+    assert.match(t, /▸ GitHub /, 'its row reads GitHub, like any PR that waits for his approval')
   })
 
   it('a draft whose task still reads working says so in its detail', () => {
@@ -312,26 +313,41 @@ describe('the pane keys on a PR', () => {
   const state = () => ({ items: [it0], sel: 0, scroll: 0, mode: 'list', input: '', status: '' })
   const acts = () => {
     const log = []
-    return { log, review: () => (log.push('review'), { ok: true }), approve: () => log.push('approve'), back: () => (log.push('back'), { ok: true }), open: (u) => log.push(['open', u]), copy: (u) => log.push(['copy', u]), skip: () => log.push('skip'), board() {}, refresh() {}, quit() {} }
+    return { log, review: () => (log.push('review'), { ok: true }), approve: () => log.push('approve'), back: () => (log.push('back'), { ok: true }), open: (u) => log.push(['open', u]), copy: (u) => log.push(['copy', u]), skip: () => log.push('skip'), prReview: (i, kind, t) => (log.push(['review', i.key, kind, t]), { ok: true, line: `done ${kind}` }), board() {}, refresh() {}, quit() {} }
   }
   const press = (s, a, ...ks) => ks.flatMap((k) => keys(k)).forEach((k) => onKey(s, k, a))
 
-  it('Enter, 1 and o open it in the browser, y 1 copies the whole URL', () => {
+  it('Enter copies the whole URL; 1, o and p open it in the browser; y 1 copies it', () => {
     const s = state()
     const a = acts()
-    press(s, a, '\r', '1', 'o', 'y', '1')
-    assert.deepEqual(a.log, [['open', URL1], ['open', URL1], ['open', URL1], ['copy', URL1]])
+    press(s, a, '\r')
+    assert.equal(s.status, `Copied ${URL1}`)
+    press(s, a, '1', 'o', 'p', 'y', '1')
+    assert.deepEqual(a.log, [['copy', URL1], ['open', URL1], ['open', URL1], ['open', URL1], ['copy', URL1]])
   })
 
-  it('nothing approves from the pane: a, b and f only say where approval is', () => {
+  it('a asks first (repo#n, title, head commit), then approves on GitHub; n does nothing', () => {
     const s = state()
     const a = acts()
     press(s, a, 'a')
-    assert.equal(s.mode, 'list', 'no confirm question')
-    assert.match(s.status, /approved on GitHub/)
-    press(s, a, 'b', 'f')
-    assert.equal(s.mode, 'list')
+    assert.equal(s.mode, 'confirm')
+    const t = render({ ...s, owner: 'robin', now: NOW }, 120, 40).map((l) => l.t).join('\n')
+    assert.match(t, new RegExp(`Approve acme/web#7 "feat\\(web\\): a thing" at ${it0.head.slice(0, 7)} on GitHub as robin\\? y / n`))
+    press(s, a, 'n')
     assert.deepEqual(a.log, [])
+    press(s, a, 'a', 'y')
+    assert.deepEqual(a.log, [['review', 'web#7', 'approve', '']])
+    assert.equal(s.status, 'done approve', 'the result in the footer')
+  })
+
+  it('c posts a comment, b requests changes, each with one line; Esc posts nothing; f does nothing', () => {
+    const s = state()
+    const a = acts()
+    press(s, a, 'c')
+    assert.match(render({ ...s, owner: 'robin', now: NOW }, 120, 40).map((l) => l.t).join('\n'), /Comment on web#7 on GitHub, as robin \(Enter posts, Esc cancels\)/)
+    press(s, a, ...'Looks good', '\r', 'b', ...'Split it', '\r', 'c', 'x', '\x1b', 'f')
+    assert.deepEqual(a.log, [['review', 'web#7', 'comment', 'Looks good'], ['review', 'web#7', 'changes', 'Split it']])
+    assert.equal(s.mode, 'list')
   })
 
   it('s skips it', () => {
@@ -390,7 +406,7 @@ describe('agent-kit review prs (the CLI against a fake gh)', () => {
     assert.ok(r.stdout.includes(URL1), 'the whole URL')
     assert.match(r.stdout, /why: gate path: apps\/care\/a\.ts\. CI green\./)
     assert.match(r.stdout, /Adds a form\. It could leak\. Revert\./)
-    assert.match(r.stdout, /pull\/9\n  DRAFT, mark it ready\. why: review required/)
+    assert.match(r.stdout, /pull\/9\n  approve on GitHub \(a draft there\)\. why: review required/)
     assert.ok(!r.stdout.includes('pull/10'), 'his own PR does not wait for him')
     const json = JSON.parse(run('prs', '--json').stdout)
     assert.deepEqual(json.items.map((i) => i.number).sort(), [7, 9])

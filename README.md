@@ -265,7 +265,7 @@ CLI only) that lists everything waiting for him, across repos, newest first.
 
 Screen work without a spec still gets its design approved first ([`rules/design-review.md`](rules/design-review.md)),
 and PRs that need his approval on GitHub (a CODEOWNERS path, a new runtime dependency) show in the same
-list, to open, not to approve.
+list: approve them there with a key, comment, or ask for changes (GitHub rows below).
 
 ```
  Review list · 4 waiting (1 on GitHub)
@@ -286,11 +286,11 @@ list, to open, not to approve.
  https://media.example.com/tinybreath/bowl/session-phone.png
   [4] Pull request
  https://github.com/acme/maelstrom/pull/612
-  Brief file (⏎ opens it in Plannotator)
+  Brief file (p opens it in Plannotator)
  ~/.herdr-projects/data/tasks/maelstrom/590/closing-note.md
  ──────────────────────────────────────────────────────────────
-  ⏎/p review in Plannotator  a approve + merge  b send back
-  1-9 open link  o open all  y1-9 copy link  s skip  S skipped
+  ⏎ copy link  p review in Plannotator  a approve + merge
+  b send back  1-9 open link  o open all  y1-9 copy link  s skip
 ```
 
 **Each row** is the kind, the product (a `Product: <name>` line in the brief or the task's
@@ -304,21 +304,41 @@ else the title). Kinds:
 | `result` | (the board's **ready to approve**, for work the owner reviews: a `# Result` pitch in the closing note, or a task flagged for a spec or design review) | the closing note: the pitch, its video, screenshots and drafts; the PR link comes from the board | the board's `approve`, which merges the reviewed head; then a task, `--after` it, posts the drafts on the brand accounts |
 | `plan` | the board's plan step (`plan.approve you`) with a design brief | the plan | the board's `approve`, then a check that the build starts |
 | `stuck` | (an approved plan whose build never started) | the plan | `f` repairs: `stop`, then `delegate` |
-| `GitHub` | (an open PR whose merge waits for his GitHub approval) | the PR | nothing here: `⏎` opens it to approve on GitHub |
+| `GitHub` | (an open PR whose merge waits for his GitHub approval) | the PR | his review on GitHub, as him: `a` approves (it asks first), `c` comments, `b` requests changes |
 
-**The detail** shows every link whole, typed (Artifact, Video, Screenshot, PR, Link), the brief's file,
+**Every row has a link**, and `1` is the one to open: a spec's brief on GitHub at its PR's head branch
+(the `openspec/changes/<name>/….md` file its report or brief names, else the change's folder; the repo from
+the PR, else the checkout's remote), then every link in the brief (artifacts, videos, screenshots), the
+board's report page and the PR. A row with none is a bug: the header says `No link: <key>` and the
+detail says so too (`agent-kit review list` prints it on stderr, `--json` has a `nolink` finding).
+
+**The detail** shows every link whole, typed (Brief, Artifact, Video, Screenshot, Report, PR, Link), the brief's file,
 the OpenSpec change's folder in the task's worktree, and what the brief or pitch still lacks
 (`Not complete: no phone screenshot; …`, the same check as `agent-kit review check`). A result whose PR
 also waits on GitHub says so on both rows.
 
 **Keys.**
-- `⏎`/`p` opens the brief or the pitch in Plannotator (the annotate plugin), in a **new tab of the
+- `⏎` copies the row's link (its `[1]`; a GitHub row's PR URL) to the clipboard and says `Copied <url>`
+  in the footer. It goes by OSC 52, so it lands in the clipboard of the herdr client he looks through,
+  also on another machine; `pbcopy` (`xclip` on Linux) sets the pane machine's clipboard as the fallback.
+- `p` opens the brief or the pitch in Plannotator (the annotate plugin), in a **new tab of the
   CEO's workspace** (label `ceo`, of the task's repo; `AGENT_KIT_REVIEW_WORKSPACE` picks another). There,
-  `A` approves and `E` sends the comments back. On a GitHub row, `⏎` opens the PR in the browser.
-- `a` approves (it asks first); `b` sends back a one-line comment to the same agent.
+  `A` approves and `E` sends the comments back. On a GitHub row, `p` opens the PR in the browser.
+- `a` approves (it asks first); `b` sends back a one-line comment to the same agent. On a GitHub row
+  they are his review on GitHub, and `c` comments (GitHub rows below).
 - `1`–`9` opens a link in the browser, `o` opens them all, and `y` then a digit copies one.
 - `s` skips a row until its brief changes (`S` shows skipped ones); `f` repairs a stuck one.
+- `R` shows all repos, and again only this pane's repos (below).
 - `g` opens the board, `r` refreshes, `?` lists every key.
+
+**Which repos.** The board on a machine has every repo (a client's too), but a pane shows its own: the
+`agent-kit.config.json` above where it runs decides (herdr runs the pane from the repo's
+`vendor/agent-kit/herdr-review`, so the pane linked from maelstrom finds maelstrom's). Its
+`"review": { "repos": ["maelstrom", "agent-kit"] }` (the board's repo names) is the list; without it, that repo and
+`agent-kit`; `AGENT_KIT_REVIEW_PANE_REPOS=a,b` overrides both, and with no config at all every repo shows. The
+header says the scope and how many rows the others have (`· maelstrom, agent-kit (R: all repos, 3 more)`).
+When more than one repo shows, the rows are grouped by repo, the repo with the newest row first, under a
+`── <repo> ──` line. `agent-kit review list` itself stays unfiltered.
 
 Links are always shown whole: each on a line of its own, broken without anything added when the pane is
 narrower than the URL, and a terminal hyperlink either way. The pane refreshes when the board writes a
@@ -405,7 +425,8 @@ run app commands. So the review list ships for it as a mod, `herdr-app/review-li
 - The same list: it runs `agent-kit review list --json` every 30 seconds and draws its rows natively:
   kind, product, age, one line, newest first, the detail with every link whole and "Not complete: …"
   when the brief or pitch has gaps.
-- The same keys: `↑`/`↓` (or `j`/`k`) move, `⏎` opens the brief in Plannotator in a new tab
+- Its keys (they lag behind the herdr pane's: there `⏎` copies the link and `p` opens Plannotator, and a
+  GitHub row approves, comments and requests changes): `↑`/`↓` (or `j`/`k`) move, `⏎` opens the brief in Plannotator in a new tab
   (`agent-kit review doc`) or a GitHub row in the browser, `a` asks once and then approves
   (`agent-kit review approve`; `f` on a stuck row repairs it), `b` opens a one-line field for the words
   that go back (`agent-kit review back`), `1` to `9` open a link, `r` reads the list again. The confirm and
@@ -422,9 +443,41 @@ of the herdr pane, and the per-row approve status (`build`, `ship`) the pane rea
 ### GitHub rows
 
 The list also has the open pull requests, in every repo the work board knows (its `repos.json`, each
-repo's `origin` remote, asked through `gh`), where the owner's approval is what blocks the merge. Nothing
-approves from the pane: `⏎` (or `1`, `o`) opens the PR in the browser, `y` then `1` copies its URL, and the
-approval stays on GitHub.
+repo's `origin` remote, asked through `gh`), where the owner's approval is what blocks the merge. The
+board opens every PR as a draft; GitHub takes his approval on a draft all the same, so a draft row reads
+"approve on GitHub" like any other. From the pane, as him:
+
+- `a` approves the PR, after one confirm line: `Approve <owner>/<repo>#<n> "<title>" at <head sha> on GitHub
+  as <login>? y / n`. The approve is pinned to that commit (`commit_id`), so a push after it is not approved.
+- `c` opens a one-line field and posts it as a review comment; `b` the same as "request changes".
+- The footer says what GitHub answered (`Approved app#88 on GitHub as <login>.`, or why not), and the PRs are
+  read again, so an approved row leaves the list.
+- `⏎` copies the URL, `1`, `o` or `p` open it in the browser.
+
+**His account, per machine.** `AGENT_KIT_REVIEW_OWNER`, else `{"owner": "<login>"}` in
+`~/.config/agent-kit/review.json`. The token is his own gh login (`gh auth token -u <login>` with `GH_TOKEN`
+unset, so an agent's token never stands in), and GitHub is asked whose token it is before anything is posted.
+
+**How it is guarded, and how far that goes** (`src/lib/pr-review.mjs`):
+- In this kit, only the pane posts a review: no CLI subcommand reaches that code, only the pane's key
+  handler does (a test checks that nothing else imports it).
+- The pane posts only as the herdr plugin's pane on a terminal: stdin and stdout are TTYs, `HERDR_PLUGIN_ROOT`
+  is set, and it is not inside a Claude Code session (`CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`). Keys piped into
+  `agent-kit review pane` post nothing.
+- A confirm or a field acts on the PR it was opened on: if a refresh drops that PR meanwhile, it closes and
+  nothing is sent (`… left the list (refreshed): nothing was sent.`), never to the row that took its place.
+- `hooks/merge-gate.sh` blocks, in an agent's Bash commands: `gh pr review`; `gh api …/pulls/<n>/reviews` with
+  fields; a GraphQL review mutation (`addPullRequestReview`, `submitPullRequestReview`) in whatever runs it;
+  `curl`, `wget` and other HTTP clients sent to a `…/pulls/<n>/reviews` or the GraphQL endpoint; every
+  `gh auth token` (the active login may be his), `gh auth status --show-token` and `gh auth switch`; and
+  `agent-kit review pane`. It follows them behind `env`, `bash -c`, `$(…)`, `ssh`, `node -e` or a pipe into a
+  shell, and it still blocks the CEO's board approve of a result. A repo carries it for every session in its
+  `.claude/settings.json` (README top).
+- **It is a guard, not a wall.** The agents run as the same macOS user as his gh login, so his token is within
+  their reach: a script file the hook does not read, a token read from the keyring, or a session without the
+  hook could still post as him. To make it a wall, his gh login must not be readable by the agents' user (his
+  own macOS user, or no gh login of his on the agents' machine and the pane run where he logs in). Until then,
+  GitHub's review history shows who posted what (the pane's reviews carry the head commit it showed).
 
 ```
  app#88 · app · open 3h
@@ -437,7 +490,8 @@ approval stays on GitHub.
  CI green
  What to decide
  Adds a refund button. Money could go out twice. Revert the PR.
- Approval stays on GitHub: open the PR and approve it there.
+ Approve it on GitHub: a approves it here as you (it asks first), c
+ comments, b requests changes; ⏎ copies its link, o opens it.
 ```
 
 **What waits.** An open PR that is not by one of the repo's own code owners (so any agent account, not
@@ -463,9 +517,10 @@ sentences when there are any. Those are read from the PR body, then from the tas
 `for <owner>:` line (the `for …:` line of a `GATE ADVICE` verdict, or three sentences after `for you:`
 and the like) and what follows it up to the blank line.
 
-**Drafts.** A draft PR that would wait for him is listed too, marked `draft` in the list and **DRAFT** in
-its header with "mark it ready", also when the board's task for it still reads "working" (the detail says so): an agent may have stopped
-to ask for him without the board's state moving. Those are the PRs left as drafts although they wait for him.
+**Drafts.** The board opens every PR as a draft, so a draft that waits for him is listed like any other
+PR, "approve on GitHub", with "GitHub shows it as a draft; approve it all the same". When the board's task
+for it still reads "working" the detail says so: an agent may have stopped to ask for him without the
+board's state moving.
 
 **Live.** The pane loads the PRs on their own, so the board rows never wait for GitHub (it says "loading
 from GitHub…"). It asks again when the board writes a task (at most every 20 s) and every 3 minutes, and

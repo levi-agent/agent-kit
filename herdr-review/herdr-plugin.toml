@@ -1,6 +1,6 @@
 # The review list pane (agent-kit README, "Review list"): everything on the work board that waits for the
 # owner, newest first: specs to approve before a build, designs, results to ship, and the PRs that wait for
-# his approval on GitHub (to open, not to approve), across repos. One per machine, not per repo:
+# his approval on GitHub (approve, comment or request changes as him, with a key), across repos. One per machine, not per repo:
 # link it once, from the kit's checkout or any repo's vendored copy:
 #   herdr plugin link "<repo>/vendor/agent-kit/herdr-review"
 # Commands run from this directory, without a shell: argv only.
@@ -8,7 +8,7 @@ id = "agent-kit.review"
 name = "Review list"
 version = "0.3.0"
 min_herdr_version = "0.9.0"
-description = "Everything that waits for you, newest first: specs, designs and results to approve or send back with a key, and PRs to approve on GitHub"
+description = "Everything that waits for you, newest first: specs, designs and results to approve or send back with a key, and PRs to approve on GitHub with a key"
 platforms = ["macos", "linux"]
 
 # prefix+y in the kit's herdr config: the pane below the work board (or focus it when it is open).

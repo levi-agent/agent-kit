@@ -361,10 +361,10 @@ describe('the pane keys', () => {
     assert.deepEqual(p.done, [['back', 'a/1', 'Bigge']])
   })
 
-  it('opens and copies links whole, opens the review tab, skips', () => {
+  it('opens and copies links whole, ⏎ copies the first, p opens the review tab, skips', () => {
     const p = pane()
-    p.press('2', 'y', '1', 'o', 'enter', 's')
-    assert.deepEqual(p.done, [['open', B], ['copy', A], ['open', A], ['open', B], ['review', 'a/1'], ['skip', 'a/1']])
+    p.press('2', 'y', '1', 'o', 'enter', 'p', 's')
+    assert.deepEqual(p.done, [['open', B], ['copy', A], ['open', A], ['open', B], ['copy', A], ['review', 'a/1'], ['skip', 'a/1']])
   })
 
   it('a stuck task: f repairs, a and b do not apply', () => {

@@ -12,6 +12,13 @@
 //   APPROVE, id                             a real `herdr-projects approve <id>` or `agent-kit review approve <id>`
 //                                           (the kit's approve calls the board's; quotes removed, flags skipped)
 //   UNSAFE_APPROVE, why                     an approve whose task id cannot be read literally
+//   OWNER_APPROVE, what                     a review that could go out in the owner's name (the review pane is
+//                                           his way to post one): gh pr review; gh api …/pulls/<n>/reviews with
+//                                           fields; a GraphQL review mutation (addPullRequestReview, submitPullRequestReview)
+//                                           anywhere a command runs it; curl, wget and other HTTP clients sent to a
+//                                           …/pulls/<n>/reviews or GraphQL review endpoint; gh auth token (the active
+//                                           login may be his), gh auth status --show-token, gh auth switch; and the
+//                                           review pane itself (agent-kit review pane)
 //
 // It reads the command the way the shell does: quotes, ; | & && || newlines and
 // ( ) split commands; `$(…)`, backticks, `bash -c '…'`, `eval`, here-docs fed to a
@@ -229,6 +236,7 @@ const DYNAMIC_APPROVE = /\bapprove\b/
 const dynamic = (results, from, why) => {
   if (DYNAMIC.test(FULL) && !results.slice(from).some((r) => r[0] === 'MERGE' || r[0] === 'UNSAFE')) results.push(['UNSAFE', why])
   if (DYNAMIC_APPROVE.test(FULL) && !results.slice(from).some((r) => r[0] === 'APPROVE' || r[0] === 'UNSAFE_APPROVE')) results.push(['UNSAFE_APPROVE', why])
+  if (LOOSE_OWNER.test(FULL) && !results.slice(from).some((r) => r[0] === 'OWNER_APPROVE')) results.push(['OWNER_APPROVE', why])
 }
 
 // agent-kit review approve <id> [--notes <text>]: the kit's approve, which is the board's yes for a result.
@@ -239,6 +247,7 @@ function analyzeKit(args, results) {
     else if (!(args[k].t.startsWith('-') && !args[k].x)) pos.push(args[k])
   }
   if (pos[0]?.x || (pos[0]?.t === 'review' && pos[1]?.x)) { dynamic(results, results.length, 'an agent-kit command built at run time'); return }
+  if (pos[0]?.t === 'review' && pos[1]?.t === 'pane') results.push(['OWNER_APPROVE', 'the review pane (it posts reviews in the owner\'s name)'])
   if (pos[0]?.t !== 'review' || pos[1]?.t !== 'approve') return
   const id = pos[2]
   if (!id) return
@@ -272,6 +281,16 @@ function analyzeGh(args, envRepo, results) {
   }
   // gh $args: the subcommand is built at run time
   if (pos[0]?.x || (pos[0]?.t === 'pr' && pos[1]?.x)) { dynamic(results, results.length, 'gh with a subcommand built at run time'); return }
+  // A review in the owner's name: his keypress in the review pane, never a command (src/lib/pr-review.mjs).
+  const raw = args.map((w) => w.t)
+  if (pos[0]?.t === 'pr' && pos[1]?.t === 'review') results.push(['OWNER_APPROVE', 'gh pr review'])
+  if (pos[0]?.t === 'auth' && pos[1]?.t === 'switch') results.push(['OWNER_APPROVE', 'gh auth switch'])
+  // Any token gh prints may be the owner's: on a machine where he is the active login, it is.
+  if (pos[0]?.t === 'auth' && pos[1]?.t === 'token') results.push(['OWNER_APPROVE', 'gh auth token (the active login may be the owner)'])
+  if (pos[0]?.t === 'auth' && pos[1]?.t === 'status' && raw.some((t) => /^(-t|--show-token)$/.test(t))) results.push(['OWNER_APPROVE', 'gh auth status --show-token'])
+  if (pos[0]?.t === 'api' && REVIEW_MUTATION.test(line(args))) results.push(['OWNER_APPROVE', 'a GraphQL review mutation'])
+  if (pos[0]?.t === 'api' && pos.some((w) => w.x || /\/pulls\/[^/]+\/reviews\b/.test(w.t)) && pos.some((w) => /\/reviews\b/.test(w.t) || w.x) && raw.some((t) => /^(-f|-F|--field|--raw-field|--input|-X|--method)(=|$)|^-[fFX]./.test(t)))
+    results.push(['OWNER_APPROVE', 'gh api … /reviews'])
   if (pos[0]?.t !== 'pr' || pos[1]?.t !== 'merge') return
   const target = pos[2]
   if (target && /[%{\\]/.test(target.t)) results.push(['UNSAFE', 'a placeholder as the PR'])
@@ -285,6 +304,12 @@ const line = (words, docs = []) => [words.map((w) => w.t).join(' '), ...docs].jo
 // A loose match for `gh … pr … merge`, to fail closed on text that reaches a shell the parser cannot follow.
 const LOOSE = /\bgh\b[^\n]*\bpr\b[^\n]*\bmerge\b/
 const LOOSE_APPROVE = /(herdr-projects|agent-kit)\b[^\n]*\bapprove\b/
+// A review in the owner's name, loosely: refused wherever the parser cannot follow the text.
+const REVIEW_MUTATION = /\b(?:addPullRequestReview|submitPullRequestReview)\b/
+const REVIEW_URL = /\/pulls\/[^/\s'"]+\/reviews\b|api\.github\.com\/graphql/
+const LOOSE_OWNER = /\bgh\b[^\n]*\b(?:pr\s+review|auth\s+(?:token|switch))\b|\bgh\b[^\n]*\/reviews\b|agent-kit\b[^\n]*\breview\s+pane\b|\b(?:addPullRequestReview|submitPullRequestReview)\b|\/pulls\/[^/\s'"]+\/reviews\b/
+// HTTP clients: one sent to a review endpoint posts with whatever token it is handed.
+const HTTP = new Set(['curl', 'wget', 'http', 'https', 'xh', 'httpie', 'aria2c'])
 
 // Package runners (pnpm exec, npx …), remote shells and interpreters run the text they are given.
 const RUNNERS = new Set(['npx', 'pnpx', 'bunx', 'ssh', 'su', 'script', 'at', 'tmux', 'screen', 'docker', 'podman', 'kubectl', 'osascript'])
@@ -314,12 +339,19 @@ function analyze(cmd, results, depth, envRepo) {
       for (const w of rest) if (LOOSE.test(w.t)) analyzeString(w.t, results, depth + 1, repo)
       if (!results.slice(before).some((r) => r[0] === 'MERGE')) results.push(['UNSAFE', 'a merge inside what ' + name + ' runs'])
     }
+    if (LOOSE_OWNER.test(text)) results.push(['OWNER_APPROVE', 'a review in the owner\'s name inside what ' + name + ' runs'])
     if (LOOSE_APPROVE.test(text)) {
       const n = results.length
       for (const w of rest) if (LOOSE_APPROVE.test(w.t)) analyzeString(w.t, results, depth + 1, repo)
       if (!results.slice(n).some((r) => r[0] === 'APPROVE')) results.push(['UNSAFE_APPROVE', 'an approve inside what ' + name + ' runs'])
     }
   }
+  if (HTTP.has(name)) {
+    const text = line(rest, cmd.docs)
+    if (REVIEW_URL.test(text) && (/\/reviews\b/.test(text) || REVIEW_MUTATION.test(text) || rest.some((w) => w.x))) results.push(['OWNER_APPROVE', name + ' to a GitHub review endpoint'])
+  }
+  if (name !== 'gh' && !HTTP.has(name) && !SHELLS.has(name) && name !== 'eval' && REVIEW_MUTATION.test(line(rest, cmd.docs)) && !['echo', 'printf', 'git', 'cat'].includes(name))
+    results.push(['OWNER_APPROVE', 'a GraphQL review mutation run by ' + name])
   if (name === 'gh') analyzeGh(rest, repo, results)
   else if (name === 'herdr-projects') analyzeBoard(rest, results)
   else if (name === 'agent-kit') analyzeKit(rest, results)
@@ -339,6 +371,7 @@ function analyze(cmd, results, depth, envRepo) {
         const fed = c.words.slice(1)
         const text = line(fed, c.docs)
         if (fed.some((w) => w.x)) dynamic(results, before, 'a pipe of text built at run time into ' + name)
+        if (LOOSE_OWNER.test(text)) results.push(['OWNER_APPROVE', 'a review in the owner\'s name piped into ' + name])
         if (LOOSE_APPROVE.test(text)) {
           const a = results.length
           analyzeString(text, results, depth + 1, repo)

@@ -118,7 +118,7 @@ accepts that and nothing vaguer, and the owner sees why the native frame is not 
 ## 3. In the review list
 
 Once the board shows it as ready to approve, the task shows as a `result` row: product, age, the pitch's
-title. Enter opens the pitch in Plannotator (in a new tab of the CEO's workspace); `1` to `9` open the
+title. `p` opens the pitch in Plannotator (in a new tab of the CEO's workspace); `1` to `9` open the
 video, the screenshots and the PR in the browser; `a` approves, `b` sends back one line. A row whose
 board review failed or whose checks are red says so; the board then refuses the approve.
 

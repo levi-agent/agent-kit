@@ -4,7 +4,7 @@
 
 export const KIND = { spec: "spec", design: "design", result: "result", plan: "plan", stuck: "stuck", pr: "GitHub" };
 export const APPROVES = { spec: "approve + build", design: "approve + build", plan: "approve + build", result: "approve + merge", stuck: "repair" };
-const TYPE = { artifact: "Artifact", pr: "PR", video: "Video", image: "Screenshot", link: "Link" };
+const TYPE = { artifact: "Artifact", pr: "PR", video: "Video", image: "Screenshot", link: "Link", brief: "Brief", report: "Report" };
 const MINUTE = 60 * 1000;
 
 /** The rows, newest first, from the JSON the CLI prints; an error line when it printed none. */
@@ -68,7 +68,7 @@ export function linkName(l) {
 export function notes(it) {
   const out = [];
   if (it.kind === "pr") {
-    out.push({ text: `${it.draft ? "Draft, mark it ready. " : ""}Why: ${(it.why ?? []).join("; ") || "your approval"}. ${{ passing: "CI green", failing: "CI failing", pending: "CI running", none: "No CI" }[it.ci] ?? ""}.`.replace(/ \.$/, "."), level: it.ci === "failing" ? "warn" : "dim" });
+    out.push({ text: `Approve it on GitHub${it.draft ? " (a draft there: approve it all the same)" : ""}. Why: ${(it.why ?? []).join("; ") || "your approval"}. ${{ passing: "CI green", failing: "CI failing", pending: "CI running", none: "No CI" }[it.ci] ?? ""}.`.replace(/ \.$/, "."), level: it.ci === "failing" ? "warn" : "dim" });
     if (it.result) out.push({ text: `Its result pitch waits in this list too (${it.result}).`, level: "dim" });
     return out;
   }

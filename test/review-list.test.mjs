@@ -269,13 +269,17 @@ describe('approve and send back (spec and result)', () => {
     assert.equal(sendBack(board, { id: 'mb/2', kind: 'result' }, '  ').ok, false)
   })
 
-  it('keys on a result: a asks, y approves; b takes one line', () => {
+  it('keys on a result: ⏎ copies its first link, p opens Plannotator, a asks, y approves; b takes one line', () => {
     const it0 = { id: 'mb/2', key: 'MB-2', kind: 'result', links: allLinks(PITCH) }
     const s = { items: [it0], sel: 0, scroll: 0, mode: 'list', input: '', status: '' }
     const log = []
-    const act = { review: () => (log.push('review'), { ok: true }), approve: (i) => log.push(['approve', i.id]), back: (i, t) => (log.push(['back', i.id, t]), { ok: true }), open: (u) => log.push(['open', u]), copy() {}, skip() {}, board() {}, refresh() {}, quit() {} }
+    const act = { review: () => (log.push('review'), { ok: true }), approve: (i) => log.push(['approve', i.id]), back: (i, t) => (log.push(['back', i.id, t]), { ok: true }), open: (u) => log.push(['open', u]), copy: (u) => log.push(['copy', u]), skip() {}, board() {}, refresh() {}, quit() {} }
     const press = (...ks) => ks.flatMap((k) => keys(k)).forEach((k) => onKey(s, k, act))
     press('\r')
+    assert.deepEqual(log, [['copy', VIDEO]])
+    assert.equal(s.status, `Copied ${VIDEO}`)
+    log.length = 0
+    press('p')
     press('a')
     assert.equal(s.mode, 'confirm')
     press('y')

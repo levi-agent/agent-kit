@@ -116,7 +116,7 @@ no review list: the agent opens the change itself, assembled into one document (
 tasks), with `agent-kit plan-review openspec/changes/<name>` and acts on its exit code (README, "Plan
 review"). The proposal then also carries the design links, the complexity and what is open.
 
-On the board, the task shows as a `spec` row: product, age, the one line. Enter opens the brief in Plannotator (in a
+On the board, the task shows as a `spec` row: product, age, the one line. Enter copies its link ([1], the brief on GitHub at the PR head), `p` opens the brief in Plannotator (in a
 new tab of the CEO's workspace), where `A` approves and `E` sends the comments back; in the list, `a`
 approves and `b` sends back one line. The detail shows every link whole and the change's folder.
 

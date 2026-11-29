@@ -10,6 +10,10 @@
 # Those are blocked outright: file `pnpm linear ask approval …` and the owner
 # merges them. Everything else merges only with every check green.
 #
+# Also blocks a review that could go out in the owner's name (gh pr review, gh api …/reviews, GraphQL review
+# mutations, curl/wget to a review endpoint, gh auth token, gh auth switch, agent-kit review pane): his way is a
+# key in the review pane. A guard, not a wall: the agents share his macOS user (agent-kit README, "GitHub rows").
+#
 # Also blocks the CEO's `herdr-projects approve` (or `agent-kit review approve`) of a result the owner reviews (agent-kit review owner).
 #
 # Also blocks the commands that change live prices: `pnpm iap … --apply` and
@@ -47,7 +51,7 @@ fi
 # hooks/merge-gate-parse.mjs --approves reads the command like the shell does: quotes, flags such as
 # --anyway, bash -c, eval, wrappers and pipes into a shell, the kit's own `agent-kit review approve` (it calls the
 # board's), and ids fed through xargs; an echo or a commit message is not an approve.
-if printf '%s\n' "$CMD" | grep -q 'approve'; then
+if printf '%s\n' "$CMD" | grep -qiE 'approve|review|auth'; then
   if ! command -v node >/dev/null 2>&1; then
     echo "BLOCKED: node is needed to read this command for the approve gate." >&2
     exit 2
@@ -58,6 +62,10 @@ if printf '%s\n' "$CMD" | grep -q 'approve'; then
   }
   while IFS=$'\x1f' read -r kind id; do
     [ -n "$kind" ] || continue
+    if [ "$kind" = OWNER_APPROVE ]; then
+      echo "BLOCKED: $id: a review in the owner's name. Only the owner posts one, with a key in his review list (agent-kit review pane). Report what needs his review and leave it there." >&2
+      exit 2
+    fi
     if [ "$kind" = UNSAFE_APPROVE ]; then
       echo "BLOCKED: a board approve whose task cannot be read ($id). Approve one task per command, its id written out: herdr-projects approve <id>." >&2
       exit 2

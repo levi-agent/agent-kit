@@ -27,6 +27,7 @@
  */
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
+import { confirmLine } from './pr-review.mjs'
 import { check, section } from './review-check.mjs'
 
 /** A Claude Artifact link, matched whole: https://claude.ai/artifact/<id> (or /code/artifact/<id>). */
@@ -101,6 +102,74 @@ export function allLinks(text = '') {
     }
   }
   return links
+}
+
+/** A GitHub repo's slug (owner/name) from a PR, blob or repo URL, or ''. */
+export function ghSlug(url = '') {
+  const m = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s#?]+)/.exec(String(url))
+  return m ? `${m[1]}/${m[2].replace(/\.git$/, '')}` : ''
+}
+
+/** A file (blob) or a folder (tree) of a repo on GitHub at a branch or a commit; each part of the ref and path kept whole. */
+export function ghLink(slug, ref, path, what = 'blob') {
+  const enc = (s) => String(s).split('/').map(encodeURIComponent).join('/')
+  return `https://github.com/${slug}/${what}/${enc(ref)}/${enc(path)}`
+}
+
+/**
+ * Where a spec's brief is in its repo: an `openspec/changes/<name>/….md` file the report or the brief names
+ * (outside a link), else the change's folder. Answers { path, file: true|false } or null.
+ */
+export function briefPath(text = '', change = changeOf(text)) {
+  const plain = String(text).replace(URL_RE, ' ')
+  const m = /(?:^|[^\w/.-])(openspec\/changes\/(?!archive\/)[a-z0-9][\w.-]*\/(?:[\w.-]+\/)*[\w.-]+\.md)\b/i.exec(plain)
+  if (m) return { path: m[1], file: true }
+  return change ? { path: `openspec/changes/${change}`, file: false } : null
+}
+
+/**
+ * Every link of a waiting item, in the order 1-9 opens them: for a spec, its brief on GitHub at the PR's head
+ * branch first (the kit's brief is the closing note, p opens it in Plannotator; the change's files are on
+ * GitHub); then every link in the text (artifacts, videos, screenshots), the board's report page, the PR.
+ * in: { kind, text, prUrl, reportLink, branch, head (a commit, when there is no branch), slug (when there is no PR) }
+ */
+export function linksFor({ kind = '', text = '', prUrl = '', reportLink = '', branch = '', head = '', slug = '' } = {}) {
+  const links = allLinks(text)
+  const has = (url) => links.some((l) => l.url === url)
+  if (kind === 'spec') {
+    // A link the agent already wrote to its change on GitHub (a file before the folder) comes first, as the brief.
+    const onGh = (l, file) => new RegExp(`^https://github\\.com/[^/]+/[^/]+/(?:blob|tree)/.+/openspec/changes/(?!archive/)[^/]+${file ? '/.+\\.md' : '/?'}(?:[#?].*)?$`).test(l.url)
+    const own = [true, false].map((file) => links.findIndex((l) => onGh(l, file))).find((i) => i >= 0) ?? -1
+    const where = briefPath(text)
+    const repo = ghSlug(prUrl) || slug
+    const ref = branch || head
+    if (own >= 0) {
+      const [l] = links.splice(own, 1)
+      links.unshift({ ...l, type: 'brief', label: /\.md(?:[#?].*)?$/.test(l.url) ? 'Spec brief on GitHub' : 'OpenSpec change on GitHub' })
+    } else if (where && repo && ref)
+      links.unshift({ url: ghLink(repo, ref, where.path, where.file ? 'blob' : 'tree'), type: 'brief', label: `${where.file ? 'Spec brief' : 'OpenSpec change'} on GitHub, at the PR's head` })
+  }
+  if (reportLink && !has(reportLink)) links.push({ url: reportLink, type: 'report', label: 'Report page' })
+  if (prUrl && !has(prUrl)) links.push({ url: prUrl, type: 'pr', label: 'Pull request' })
+  return links
+}
+
+/**
+ * The links of a row of the board's `list --json`, from the row, its task.json and its closing note alone (no
+ * details call, no GitHub): what the review list shows for it, for a panel that lists every task that needs
+ * the owner. The first is the one to open.
+ */
+export function boardRowLinks(row = {}, task = {}, note = '') {
+  const msg = String(row?.msg ?? '')
+  const kind = kindOf(msg) ?? (specInNote(note) ? 'spec' : '')
+  return linksFor({
+    kind,
+    text: `${msg}\n${note ?? ''}`,
+    prUrl: row?.pr || task?.pr || '',
+    reportLink: task?.report?.link ?? '',
+    branch: task?.branch ?? '',
+    head: task?.prHead ?? '',
+  })
 }
 
 const MINUTE = 60 * 1000
@@ -335,9 +404,11 @@ export function unchangedSinceReview(task, worktree, { headOf = () => null, back
 /**
  * Every task waiting for the owner's decision, newest first.
  * io: { board, data, readFile(path) → string|null, mtime(path) → ms|null, exists(path) → bool, list(dir) → names,
- *       headOf(worktree) → { head, dirty }|null, backAt(id) → the reviewToken a result was sent back at, or '', now }
+ *       headOf(worktree) → { head, dirty }|null, backAt(id) → the reviewToken a result was sent back at, or '',
+ *       slugOf(checkout) → its GitHub owner/name (for a spec with no PR yet), now }
+ * Every item has at least one link (links[0] is the one to open), else a finding says it has none.
  */
-export function collect({ board, data, readFile, mtime, exists = () => false, list = () => [], headOf = () => null, backAt = () => '', now = Date.now() }) {
+export function collect({ board, data, readFile, mtime, exists = () => false, list = () => [], headOf = () => null, backAt = () => '', slugOf = () => '', now = Date.now() }) {
   const items = []
   for (const row of board.list()) {
     if (!row?.id || row.stage === 'done' || row.archivedAt) continue
@@ -410,6 +481,9 @@ export function collect({ board, data, readFile, mtime, exists = () => false, li
       planLink: d.plan?.link ?? '',
       prUrl: prOf(d) || row.pr || '',
       worktree: d.worktree ?? '',
+      branch: taskFile().branch ?? '',
+      head: taskFile().prHead ?? '',
+      root: taskFile().root ?? '',
       ...(boardSays ? { boardSays } : {}),
       ...(specEnded ? { specEnded } : {}),
     }
@@ -452,10 +526,20 @@ export function collect({ board, data, readFile, mtime, exists = () => false, li
     items.push({ ...base, kind: stopped, byHand: stopped === 'result', brief: brief || base.msg, briefFile, at: Math.max(at || 0, reported || 0) || now })
   }
   for (const it of items) {
-    it.links = allLinks(`${it.brief}\n${it.msg}`)
-    // The PR the board knows for the task: the board opens it after the agent ends, so the pitch cannot link it.
-    if (it.prUrl && !it.links.some((l) => l.url === it.prUrl)) it.links.push({ url: it.prUrl, type: 'pr', label: 'Pull request' })
+    // The PR the board knows for the task comes last: the board opens it after the agent ends, so the pitch cannot link it.
+    // A spec's brief on GitHub comes first (its repo from the PR, else the checkout's remote).
+    it.links = linksFor({
+      kind: it.kind,
+      text: `${it.brief}\n${it.msg}`,
+      prUrl: it.prUrl,
+      reportLink: it.reportLink,
+      branch: it.branch,
+      head: it.head,
+      slug: it.kind === 'spec' && !it.prUrl && it.root ? slugOf(it.root) : '',
+    })
     it.line = ['spec', 'design'].includes(it.kind) || (it.kind === 'result' && it.msg) ? oneLine(it.msg, it.title) : it.kind === 'result' ? pitchLine(it.brief, it.title) : it.title
+    // A link to a file on GitHub reads as its path in the row (the whole link is [1] below).
+    it.line = it.line.replace(/https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/(?:blob|tree)\/[^\s]*?\/(openspec\/[^\s)]+)/g, '$1')
     it.product = productOf([it.brief, it.description], it.repo)
     const change = changeOf(it.brief)
     const open = change && it.worktree ? join(it.worktree, 'openspec', 'changes', change) : ''
@@ -469,10 +553,41 @@ export function collect({ board, data, readFile, mtime, exists = () => false, li
       it.findings.push({ level: 'error', what: 'no pull request yet: the board opens it once the agent ends its turn' })
     // rules/result-review.md §2: nothing reports "Result ready" by hand; the board brings the result once its PR is open.
     if (it.byHand) it.findings.push({ level: 'error', what: 'stopped by hand with "Result ready": send it back so it ends its turn normally and the board opens the PR' })
+    // Every row opens somewhere: a row without a link is a bug of the list (or of the report), and is said.
+    if (!it.links.length) it.findings.push({ level: 'error', what: 'no link to open (no artifact, report page, PR or brief on GitHub): p still opens the brief in Plannotator', nolink: true })
     // The brief and the report together: a new "Design ready" with the same note is a new round.
     it.hash = briefHash(`${it.brief}\n${it.msg}`)
   }
   return newestFirst(items)
+}
+
+/**
+ * The repos a pane shows: AGENT_KIT_REVIEW_PANE_REPOS (comma list), else `review.repos` in the agent-kit.config.json
+ * the pane runs under, else that repo and the kit itself. No config (the kit's own checkout): every repo ([]).
+ * in: { env, config: the parsed config or null, own: the board's name for the config's repo }
+ */
+export function paneRepos({ env = {}, config = null, own = '' } = {}) {
+  const list = (v) => [...new Set((Array.isArray(v) ? v : String(v ?? '').split(',')).map((s) => String(s).trim()).filter(Boolean))]
+  if (String(env.AGENT_KIT_REVIEW_PANE_REPOS ?? '').trim()) return list(env.AGENT_KIT_REVIEW_PANE_REPOS)
+  if (!config) return []
+  if (config.review?.repos) return list(config.review.repos)
+  return list([own || config.name, 'agent-kit'])
+}
+
+/** The items of these repos (none named: all), and how many others there are. */
+export function forRepos(items = [], repos = []) {
+  if (!repos.length) return { items, hidden: 0 }
+  const want = new Set(repos.map((r) => r.toLowerCase()))
+  const shown = items.filter((it) => want.has(String(it.repo ?? '').toLowerCase()))
+  return { items: shown, hidden: items.length - shown.length }
+}
+
+/** Grouped by repo, the repo with the newest item first, newest first within each; one repo: as it is. */
+export function byRepo(items = []) {
+  const order = []
+  for (const it of items) if (!order.includes(it.repo)) order.push(it.repo)
+  if (order.length < 2) return items
+  return order.flatMap((r) => items.filter((it) => it.repo === r))
 }
 
 /** Newest first; a tie keeps its order. */
@@ -726,8 +841,8 @@ export function urlLines(url, width) {
 export const KIND = { spec: 'spec', design: 'design', result: 'result', plan: 'plan', stuck: 'stuck', pr: 'GitHub' }
 
 /** What a link is called in the detail. */
-const TYPE = { artifact: 'Artifact', pr: 'PR', video: 'Video', image: 'Screenshot', link: 'Link' }
-const SAYS = { pr: /^(?:pr|pull request)\b/i }
+const TYPE = { artifact: 'Artifact', pr: 'PR', video: 'Video', image: 'Screenshot', link: 'Link', brief: 'Brief', report: 'Report' }
+const SAYS = { pr: /^(?:pr|pull request)\b/i, brief: /^(?:spec brief|brief|openspec change)\b/i }
 
 /** A link's name: its type, then its label; the label alone when it already says the type ("Video, desktop"). */
 export function linkName(link) {
@@ -746,7 +861,8 @@ const cut = (s, n) => (s.length <= n ? s : `${s.slice(0, Math.max(0, n - 1))}…
 
 /** The keys, in the order the footer shows them (the approve label follows the selected kind). */
 export const KEYS = [
-  ['⏎/p', 'review in Plannotator'],
+  ['⏎', 'copy link'],
+  ['p', 'review in Plannotator'],
   ['a', 'approve'],
   ['b', 'send back'],
   ['1-9', 'open link'],
@@ -755,6 +871,7 @@ export const KEYS = [
   ['s', 'skip'],
   ['S', 'skipped'],
   ['f', 'repair'],
+  ['R', 'all repos'],
   ['g', 'board'],
   ['?', 'keys'],
   ['q', 'quit'],
@@ -762,7 +879,11 @@ export const KEYS = [
 
 /** The keys for a PR: it opens in the browser, nothing approves from here (approval stays on GitHub). */
 export const PR_KEYS = [
-  ['⏎/1/o', 'open the PR in the browser'],
+  ['⏎', 'copy the URL'],
+  ['a', 'approve on GitHub'],
+  ['c', 'comment'],
+  ['b', 'request changes'],
+  ['1/o/p', 'open in the browser'],
   ['y1', 'copy the URL'],
   ['s', 'skip'],
   ['S', 'skipped'],
@@ -791,31 +912,41 @@ export function render(state, cols, rows) {
   const hidden = state.skipped ? ` · ${state.skipped} skipped` : ''
   const nPr = items.filter((it) => it.kind === 'pr').length
   const counts = `${count} waiting${nPr ? ` (${nPr} on GitHub)` : ''}`
-  top.push({ t: cut(` Review list · ${counts}${hidden}${state.showSkipped ? ' (showing skipped)' : ''}`, W), s: 'head' })
+  const repos = state.repos ?? []
+  const scope = !repos.length ? '' : state.allRepos ? ` · all repos (R: ${repos.join(', ')})` : ` · ${repos.join(', ')}${state.otherRepos ? ` (R: all repos, ${state.otherRepos} more)` : ' (R: all repos)'}`
+  top.push({ t: cut(` Review list · ${counts}${hidden}${state.showSkipped ? ' (showing skipped)' : ''}${scope}`, W), s: 'head' })
   top.push(sep)
   if (!count) top.push({ t: cut(state.prNote ? ' Nothing on the board waits for you.' : ' Nothing waits for you: no spec, design, result or PR.', W), s: 'dim' })
   const listRows = Math.min(count, Math.max(1, Math.min(8, Math.floor(H / 4))))
   const first = Math.min(Math.max(0, sel - listRows + 1), Math.max(0, count - listRows))
   // The product column is as wide as the longest product shown, up to 14.
   const pw = Math.min(14, Math.max(7, ...items.slice(first, first + listRows).map((it) => String(it.product ?? it.repo ?? '').length)))
+  const grouped = new Set(items.map((it) => it.repo)).size > 1
   for (let i = first; i < first + listRows && i < count; i++) {
     const it = items[i]
+    // More than one repo: a line naming the repo where its rows begin (and atop the window).
+    if (grouped && (i === first || items[i - 1].repo !== it.repo)) top.push({ t: cut(` ── ${it.repo} ${'─'.repeat(Math.max(0, W - String(it.repo).length - 5))}`, W), s: 'dim' })
     const st = state.statusOf?.(it.id)
-    const tag = st?.short || (it.kind === 'pr' && it.draft ? 'draft' : KIND[it.kind] ?? it.kind)
+    const tag = st?.short || (KIND[it.kind] ?? it.kind)
     const product = cut(String(it.product ?? it.repo ?? ''), pw).padEnd(pw)
     const head = `${i === sel ? '▸' : ' '} ${tag.padEnd(6)} ${product} ${age(it.at, now).padStart(6)}  `
-    top.push({ t: cut(head + (it.line || it.title || ''), W), s: i === sel ? 'sel' : it.kind === 'stuck' || (it.kind === 'pr' && it.draft) ? 'warn' : '' })
+    top.push({ t: cut(head + (it.line || it.title || ''), W), s: i === sel ? 'sel' : it.kind === 'stuck' ? 'warn' : '' })
   }
   if (count > listRows) top.push({ t: cut(` ${first + 1}-${Math.min(count, first + listRows)} of ${count} (↑↓)`, W), s: 'dim' })
   if (state.prNote) top.push({ t: cut(` ${state.prNote}`, W), s: 'warn' })
+  const bare = items.filter((it) => !(it.links ?? []).length && !(it.kind === 'pr' && it.url))
+  if (bare.length) top.push({ t: cut(` No link: ${bare.map((it) => it.key).join(', ')} (a bug: the list should give every row one)`, W), s: 'warn' })
   top.push(sep)
 
   const foot = [sep]
-  const cur = items[sel]
-  if (mode === 'confirm')
+  // A confirm or a field speaks of the row it was opened on (state.target), not of the selection.
+  const cur = (mode === 'confirm' || mode === 'input') && state.target ? items.find((it) => it.id === state.target) ?? items[sel] : items[sel]
+  if (mode === 'confirm' && cur?.kind === 'pr') for (const l of wrap(` ${confirmLine(cur, state.owner)}`, W)) foot.push({ t: l, s: 'warn' })
+  else if (mode === 'confirm')
     foot.push({ t: cut(cur?.kind === 'result' && cur?.lost ? ` Put ${cur?.key} back on the board's finish line (it returns as ready to approve)? y / n` : cur?.kind === 'result' ? ` Approve ${cur?.key}: the board merges it, then the drafts post? y / n` : ` Approve ${cur?.key} and start the build? y / n`, W), s: 'warn' })
   else if (mode === 'input') {
-    foot.push({ t: cut(' Send back (Enter sends, Esc cancels):', W), s: 'warn' })
+    const ask = cur?.kind === 'pr' ? (state.inputFor === 'comment' ? ` Comment on ${cur.key} on GitHub, as ${state.owner || 'you'} (Enter posts, Esc cancels):` : ` Request changes on ${cur.key} on GitHub, as ${state.owner || 'you'} (Enter posts, Esc cancels):`) : ' Send back (Enter sends, Esc cancels):'
+    foot.push({ t: cut(ask, W), s: 'warn' })
     for (const l of wrap(`> ${state.input ?? ''}▏`, W)) foot.push({ t: l, s: '' })
   } else {
     const keys = cur?.kind === 'pr' ? PR_KEYS : KEYS.map(([k, v]) => [k, k === 'a' ? APPROVES[cur?.kind] ?? v : v])
@@ -829,7 +960,8 @@ export function render(state, cols, rows) {
     }
     if (line) foot.push({ t: ` ${line}`, s: 'dim' })
   }
-  if (state.status) foot.push({ t: cut(` ${state.status}`, W), s: state.statusStyle || 'ok' })
+  // A copied link is shown whole (broken over lines when the pane is narrower), so he sees what he pasted.
+  if (state.status) for (const l of wrap(state.status, W - 1).slice(0, 3)) foot.push({ t: ` ${l}`, s: state.statusStyle || 'ok' })
 
   const room = H - top.length - foot.length
   const body = mode === 'help' ? helpBlocks(W) : detailBlocks(items[sel], state, W, now)
@@ -876,7 +1008,8 @@ function detailBlocks(it, state, W, now) {
   if (it.line && it.line !== it.title) for (const l of wrap(it.line, W - 1)) head.push({ t: ` ${l}`, s: 'dim' })
   if (st?.line) for (const l of wrap(st.line, W - 1)) head.push({ t: ` ${l}`, s: st.ok === false ? 'warn' : 'ok' })
   if (it.kind === 'stuck') for (const l of wrap('Its plan was approved, but the build never started (the agent may still be in plan mode, its worktree read-only). f repairs: stop, then delegate.', W - 1)) head.push({ t: ` ${l}`, s: 'warn' })
-  const errors = (it.findings ?? []).filter((f) => f.level === 'error')
+  // A row without a link says so under Links, in its own words.
+  const errors = (it.findings ?? []).filter((f) => f.level === 'error' && !f.nolink)
   if (errors.length) {
     const shown = errors.slice(0, 3).map((f) => f.what).join('; ')
     for (const l of wrap(`Not complete: ${shown}${errors.length > 3 ? `; and ${errors.length - 3} more` : ''}. Send it back or ask the agent.`, W - 1)) head.push({ t: ` ${l}`, s: 'warn' })
@@ -898,9 +1031,9 @@ function detailBlocks(it, state, W, now) {
       block.atomic = true
       blocks.push(block)
     })
-  } else blocks.push([{ t: ' No links in the brief.', s: 'dim' }])
+  } else blocks.push(wrap('No link to open: a bug of the list or the report (no artifact, report page, PR or brief on GitHub). p still opens the brief in Plannotator.', W - 1).map((t) => ({ t: ` ${t}`, s: 'warn' })))
   const files = [
-    it.briefFile && ['Brief file (⏎ opens it in Plannotator)', it.briefFile],
+    it.briefFile && ['Brief file (p opens it in Plannotator)', it.briefFile],
     it.change && ['OpenSpec change', it.change],
   ].filter(Boolean)
   for (const [name, path] of files) {
@@ -909,7 +1042,8 @@ function detailBlocks(it, state, W, now) {
     block.atomic = true
     blocks.push(block)
   }
-  const other = [it.planLink && ['Plan', it.planLink], it.reportLink && ['Report', it.reportLink]].filter(Boolean)
+  // The report page is one of the links (1-9); the plan's page is not a link of the brief.
+  const other = [it.planLink && ['Plan', it.planLink]].filter(Boolean)
   for (const [name, url] of other) {
     const block = [{ t: ` ${name}`, s: 'dim' }, ...urlLines(url, W).map((t) => ({ t, s: 'link', url }))]
     block.atomic = true
@@ -951,13 +1085,13 @@ function detailBlocks(it, state, W, now) {
 function prBlocks(it, state, W, now) {
   const blocks = []
   const st = state.statusOf?.(it.id)
-  const head = [{ t: cut(` ${it.key} · ${it.repo} · open ${age(it.at, now)}${it.draft ? ' · DRAFT' : ''}`, W), s: it.draft ? 'warn' : 'head' }]
+  const head = [{ t: cut(` ${it.key} · ${it.repo} · open ${age(it.at, now)} · approve on GitHub`, W), s: 'head' }]
   for (const l of wrap(it.title, W - 1)) head.push({ t: ` ${l}`, s: '' })
   if (st?.line) for (const l of wrap(st.line, W - 1)) head.push({ t: ` ${l}`, s: 'ok' })
   if (it.result) for (const l of wrap(`Its result pitch waits in this list too (${it.result}).`, W - 1)) head.push({ t: ` ${l}`, s: 'dim' })
   blocks.push(head)
-  if (it.draft)
-    blocks.push(wrap(`It is still a draft, although it waits for you. Mark it ready for review (gh pr ready) or tell its agent.${it.agentWorking ? ' Its task still reads "working" on the board.' : ''}`, W - 1).map((t) => ({ t: ` ${t}`, s: 'warn' })))
+  // The board opens every PR as a draft: that is its way, not a step for him. GitHub takes his approval on a draft.
+  blocks.push(wrap(`Approve it on GitHub: a approves it here as you (it asks first), c comments, b requests changes; ⏎ copies its link, o opens it.${it.draft ? ' GitHub shows it as a draft; approve it all the same.' : ''}${it.agentWorking ? ' Its task still reads "working" on the board.' : ''}`, W - 1).map((t) => ({ t: ` ${t}`, s: 'ok' })))
   const link = [{ t: ' Pull request', s: 'dim' }, ...urlLines(it.url, W).map((t) => ({ t, s: 'link', url: it.url }))]
   link.atomic = true
   blocks.push(link)
@@ -968,7 +1102,6 @@ function prBlocks(it, state, W, now) {
     { t: ' What to decide', s: 'head' },
     ...wrap(it.sentences || 'No gate-reviewer sentences in the PR body or the task report. Open the PR.', W - 1).map((t) => ({ t: ` ${t}`, s: it.sentences ? '' : 'dim' })),
   ])
-  blocks.push([{ t: cut(' Approval stays on GitHub: open the PR and approve it there.', W), s: 'dim' }])
   return blocks
 }
 
@@ -977,14 +1110,16 @@ function helpBlocks(W) {
   const help = [
     ['↑↓ j k', 'choose a row (newest first)'],
     ['J K PgDn PgUp space', 'scroll the details'],
-    ['GitHub rows', '⏎, 1 or o open the pull request in the browser, y then 1 copies its URL. Nothing approves from here: approval stays on GitHub'],
-    ['⏎ or p', 'open the brief or the pitch for review in Plannotator, in a new tab of the CEO workspace: A approves, E sends the comments back'],
+    ['⏎', 'copy the row\'s link (a spec: its brief on GitHub; a PR: its URL) to your clipboard, also on a herdr client elsewhere (OSC 52)'],
+    ['GitHub rows', 'a approves the PR on GitHub as you (it asks first, showing repo#n, title and head commit), c posts a comment, b requests changes; 1, o or p open it in the browser. Only a key here posts: agents cannot'],
+    ['p', 'open the brief or the pitch for review in Plannotator, in a new tab of the CEO workspace: A approves, E sends the comments back'],
     ['a', 'approve (asks first): a spec or a design starts the build; a result is the board\'s approve, which merges it, and its drafts go out on the brand accounts after the merge'],
     ['b', 'send back with a one-line comment, to the same agent'],
     ['1-9 / o', 'open one link (artifact, video, screenshot, PR) / all of them in the browser'],
     ['y then 1-9', 'copy a link, whole'],
     ['s / S', 'skip until the brief changes / show skipped'],
     ['f', 'repair a task approved but not building'],
+    ['R', 'all repos, or back to this pane\'s repos (review.repos in agent-kit.config.json)'],
     ['g', 'open the work board'],
     ['r', 'refresh now'],
     ['q', 'quit'],

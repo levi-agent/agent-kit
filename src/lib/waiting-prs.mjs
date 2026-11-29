@@ -16,7 +16,8 @@
  *   repo needs review the repo is in AGENT_KIT_REVIEW_REPOS (every PR there needs the owner's yes).
  * The owner's approval at the PR's head commit lifts the gate reasons; his "changes requested" puts the
  * PR back on the agent, so it leaves the list. A draft that would wait is listed as `draft`, so it
- * gets marked ready; if its board task still reads "working" the row says so, but it is listed all the same.
+ * is listed like any other (the board opens every PR as a draft): his approval on GitHub counts on a draft too; if its
+ * board task still reads "working" the row says so.
  */
 import { createHash } from 'node:crypto'
 
@@ -231,6 +232,7 @@ export function judge(pr, repo, ctx) {
     number: pr.number,
     title: pr.title,
     url: pr.url,
+    head: pr.headRefOid ?? '',
     draft,
     agentWorking,
     why,
