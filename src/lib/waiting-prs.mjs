@@ -321,3 +321,20 @@ export async function collectPrs({ gh, repos, remote, rows = [], readReport = ()
   )
   return { items: items.sort((a, b) => (a.at || 0) - (b.at || 0)), errors: errors.sort() }
 }
+
+/**
+ * GitHub's word on some PRs: { url: 'OPEN'|'MERGED'|'CLOSED' }, for the rows approved from the pane that left the
+ * list (their mark turns ✓ once merged). A PR GitHub does not answer for is left out. gh as in collectPrs.
+ */
+export async function prStates(gh, urls = []) {
+  const out = {}
+  await Promise.all(
+    [...new Set(urls.filter(Boolean))].map(async (url) => {
+      try {
+        const state = JSON.parse(await gh(['pr', 'view', url, '--json', 'state'])).state
+        if (state) out[url] = String(state).toUpperCase()
+      } catch {}
+    }),
+  )
+  return out
+}

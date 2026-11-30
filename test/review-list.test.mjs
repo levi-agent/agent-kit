@@ -194,9 +194,9 @@ describe('the list: every kind, newest first', () => {
     const all = merge([task(), task({ id: 'mb/2', key: 'MB-2', kind: 'result', line: 'the bowl ships', at: NOW - 5 * MIN })], [prRow])
     const t = render({ items: all, sel: 0, now: NOW }, 80, 40).map((l) => l.t).join('\n')
     assert.match(t, /Review list · 3 waiting \(1 on GitHub\)/)
-    assert.match(t, /▸ result tinybreath +5m  the bowl ships/)
-    assert.match(t, /  spec   tinybreath +2h  a singing bowl/)
-    assert.match(t, /  GitHub app +3h  feat\(app\): refund button/)
+    assert.match(t, /▸ \? result tinybreath +5m  the bowl ships/)
+    assert.match(t, /  \? spec   tinybreath +2h  a singing bowl/)
+    assert.match(t, /  [?◐✗] GitHub app +3h  feat\(app\): refund button/)
   })
 
   it('a result: the approve key merges, and the question says what that means', () => {

@@ -7,7 +7,9 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { postReview } from './pr-review.mjs'
-import { byRepo, forRepos, merge, render } from './review.mjs'
+import { ASK_COLOURS, readAnswers } from './board-theme.mjs'
+import { keepLeft, loadInks, prUrlOf } from './review-marks.mjs'
+import { byRepo, forRepos, merge, newestFirst, render } from './review.mjs'
 
 const ESC = '\x1b'
 const STYLE = {
@@ -23,7 +25,8 @@ const STYLE = {
 /** Split terminal input into keys: arrows, PgUp/PgDn, Enter, Esc, Backspace, Ctrl-C, characters. */
 export function keys(chunk) {
   const out = []
-  for (const m of String(chunk).matchAll(/\x1b\[[0-9;]*[~A-Za-z]|\x1bO[A-Z]|\x1b|[\s\S]/gu)) {
+  // The terminal's answers to the colour question (OSC 10/11, its kind) are no keys: matched whole, then dropped.
+  for (const m of String(chunk).matchAll(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)|\x1b\[[?>0-9;]*[~A-Za-z]|\x1bO[A-Z]|\x1b|[\s\S]/gu)) {
     const k = m[0]
     out.push(
       {
@@ -34,6 +37,26 @@ export function keys(chunk) {
     )
   }
   return out.filter(Boolean)
+}
+
+/** The terminal's answer to its kind (DA1): asked last, so every colour answer is in once it is. */
+export const DA1 = /\x1b\[\?[\d;]*c/
+/** The longest unfinished answer kept for the next read; longer is no answer, and is dropped. */
+const HOLD_MAX = 512
+
+/**
+ * One read of the terminal, with what the last read left unfinished: { text, pending }. `text` holds only whole
+ * answers (and keys), so keys() never sees part of one; `pending` is an answer cut off at the end of the read, kept
+ * for the next, as the board keeps its buffer until DA1 is in (answers.rs). An unfinished OSC (`ESC ]…`) is always
+ * kept: no key starts so. While the pane waits for its answers (`awaiting`), a bare `ESC` or `ESC [`… at the end is
+ * kept too; else it is the Esc key or an arrow, and goes on as typed.
+ */
+export function takeInput(pending = '', chunk = '', awaiting = false) {
+  let text = pending + String(chunk)
+  const cut = text.match(/\x1b\][^\x07\x1b]*\x1b?$/) ?? (awaiting ? text.match(/\x1b(?:\[[?>0-9;]*)?$/) : null)
+  if (!cut) return { text, pending: '' }
+  text = text.slice(0, cut.index)
+  return { text, pending: cut[0].length > HOLD_MAX ? '' : cut[0] }
 }
 
 /**
@@ -143,6 +166,8 @@ export function onKey(s, key, act, page = 10) {
       return act.board()
   }
   if (!it) return
+  // A row he approved here that left the list shows what came of it; nothing on it is his to do any more.
+  if (it.left && ['p', 'a', 'b', 'c', 'f', 's'].includes(key)) return say(`${it.key}: approved here, it left the list: nothing waits for you on it.`, 'dim')
   // Enter copies the row's link: the owner often works from a herdr client, away from the screen a browser
   // would open on. The copy reaches his clipboard by OSC 52 (act.copy).
   if (key === 'enter') {
@@ -222,10 +247,20 @@ export const linkOf = (it) => it?.links?.[0]?.url || (it?.kind === 'pr' ? it.url
 /** OSC 52: the terminal (and a herdr client attached from elsewhere) puts the text on its own clipboard. */
 export const osc52 = (text) => `${ESC}]52;c;${Buffer.from(String(text), 'utf8').toString('base64')}\x07`
 
-/** A line for the terminal: its style, a hyperlink (OSC 8) when it is part of a link, the rest cleared. */
-export function paint(line) {
-  const text = line.url ? `${ESC}]8;;${line.url}${ESC}\\${line.t}${ESC}]8;;${ESC}\\` : line.t
-  return `${STYLE[line.s] ?? ''}${text}${ESC}[0m${ESC}[K`
+/**
+ * A line for the terminal: its style, a hyperlink (OSC 8) when it is part of a link, the rest cleared. A line with
+ * a `mark` ({ at, ink }) paints the one character at `at` in that ink (inks: ink name → escape, review-marks.mjs),
+ * outside the line's reverse video, so the selected row's mark keeps its colour.
+ */
+export function paint(line, inks = {}) {
+  const style = STYLE[line.s] ?? ''
+  let text = line.url ? `${ESC}]8;;${line.url}${ESC}\\${line.t}${ESC}]8;;${ESC}\\` : line.t
+  const m = line.mark
+  if (m && !line.url && line.t.length > m.at) {
+    const ch = line.t[m.at]
+    text = `${line.t.slice(0, m.at)}${ESC}[0m${inks[m.ink] ?? ''}${ch}${ESC}[0m${style}${line.t.slice(m.at + 1)}`
+  }
+  return `${style}${text}${ESC}[0m${ESC}[K`
 }
 
 const readJson = (p, fallback) => {
@@ -241,10 +276,41 @@ const writeJson = (p, v) => {
 }
 
 /** Run the pane until q. deps come from src/review.mjs. waitingPrs() is async: { items, errors }. */
-export async function runPane({ waiting, waitingPrs, data, STATE, statusFile, skipsFile, approveDetached, openForReview, sendBack, board, owner = '', repos = [] }) {
+export async function runPane({ waiting, waitingPrs, prStates = async () => ({}), data, STATE, statusFile, skipsFile, approveDetached, openForReview, sendBack, board, owner = '', repos = [] }) {
   const out = process.stdout
   const s = { owner, repos, allRepos: false, otherRepos: 0, items: [], sel: 0, scroll: 0, mode: 'list', input: '', status: '', showSkipped: false, skipped: 0, prNote: waitingPrs ? 'PRs: loading from GitHub…' : '' }
   let statuses = {}
+  // The board's colours for the row marks: herdr's theme, and the terminal's appearance and background as it tells
+  // them (asked at the start and every minute, so a switch to light or dark follows; NO_COLOR: none).
+  let seen = {}
+  let inks = loadInks()
+  const heard = (chunk) => {
+    const told = readAnswers(chunk)
+    if (!told.bg && !told.fg) return false
+    seen = { ...seen, ...told }
+    inks = loadInks({ seen })
+    return true
+  }
+  // PRs GitHub says are merged: a row approved here that left the list turns ✓ (prStates).
+  const merged = new Set()
+  let mergedAt = 0
+  const checkMerged = async () => {
+    const urls = s.items.filter((it) => it.left && !it.done).map(prUrlOf).filter((u) => u && !merged.has(u))
+    if (!urls.length) return
+    mergedAt = Date.now()
+    try {
+      const states = await prStates(urls)
+      let any = false
+      for (const [url, state] of Object.entries(states)) if (state === 'MERGED' && !merged.has(url)) {
+        merged.add(url)
+        any = true
+      }
+      if (any) {
+        refresh()
+        draw()
+      }
+    } catch {}
+  }
   const opener = process.platform === 'darwin' ? ['open'] : ['xdg-open']
   const copier = process.platform === 'darwin' ? ['pbcopy'] : ['xclip', '-selection', 'clipboard']
 
@@ -264,6 +330,7 @@ export async function runPane({ waiting, waitingPrs, data, STATE, statusFile, sk
       prsAt = Date.now()
       prsBusy = false
       s.prNote = prNote(r.errors)
+      checkMerged()
     } catch (e) {
       // Keep the last list; an unreachable GitHub is not "no PR waits".
       prsBusy = false
@@ -275,14 +342,19 @@ export async function runPane({ waiting, waitingPrs, data, STATE, statusFile, sk
   const refresh = () => {
     const keep = s.items[s.sel]?.id
     let all = []
+    let finished = []
     try {
-      all = merge(waiting(), prs)
+      const tasks = waiting()
+      finished = tasks.finished ?? []
+      all = merge(tasks, prs)
     } catch (e) {
       // Keep what was shown; an unreachable board is not an empty one.
       Object.assign(s, { status: e.message, statusStyle: 'warn' })
       return
     }
     // This pane's repos (R: all), grouped by repo when more than one shows.
+    // A row he approved here and that left the list stays a while, its mark ◇ then ✓ (review-marks.mjs keepLeft).
+    all = newestFirst([...all, ...keepLeft(s.items, all, { statusOf: s.statusOf, finished, merged: [...merged], now: Date.now() })])
     const scoped = forRepos(all, s.allRepos ? [] : s.repos)
     s.otherRepos = scoped.hidden
     all = scoped.items
@@ -311,7 +383,7 @@ export async function runPane({ waiting, waitingPrs, data, STATE, statusFile, sk
     const rows = out.rows || 40
     // One column short of the edge: a clear-to-end at the last column would erase that character.
     const lines = render(s, (out.columns || 60) - 1, rows)
-    out.write(`${ESC}[H${lines.map(paint).join('\r\n')}${ESC}[J`)
+    out.write(`${ESC}[H${lines.map((l) => paint(l, inks)).join('\r\n')}${ESC}[J`)
   }
 
   const act = {
@@ -381,8 +453,41 @@ export async function runPane({ waiting, waitingPrs, data, STATE, statusFile, sk
   loadPrs()
   if (process.stdin.isTTY) process.stdin.setRawMode(true)
   process.stdin.setEncoding('utf8')
+  // The answers can come cut over two reads: what one read leaves unfinished waits for the next (takeInput), and
+  // never reaches onKey. The wait for them ends with DA1, or after 3 s: then a held bare Esc is the Esc key, and the
+  // rest of an answer that never ended is dropped.
+  let pendingIn = ''
+  let awaiting = false
+  let waitTimer = null
+  const handle = (text) => {
+    heard(text)
+    for (const k of keys(text)) onKey(s, k, act, Math.max(3, (out.rows || 40) - 16))
+  }
+  const ask = () => {
+    if (!out.isTTY || !process.stdin.isTTY) return
+    awaiting = true
+    out.write(ASK_COLOURS)
+    clearTimeout(waitTimer)
+    waitTimer = setTimeout(() => {
+      awaiting = false
+      const held = pendingIn
+      pendingIn = ''
+      if (held === '\x1b') {
+        handle(held)
+        draw()
+      }
+    }, 3000)
+  }
+  ask()
+  setInterval(ask, 60 * 1000)
   process.stdin.on('data', (chunk) => {
-    for (const k of keys(chunk)) onKey(s, k, act, Math.max(3, (out.rows || 40) - 16))
+    const r = takeInput(pendingIn, chunk, awaiting)
+    pendingIn = r.pending
+    if (DA1.test(r.text)) {
+      awaiting = false
+      clearTimeout(waitTimer)
+    }
+    handle(r.text)
     draw()
   })
   process.stdin.resume()
@@ -406,6 +511,8 @@ export async function runPane({ waiting, waitingPrs, data, STATE, statusFile, sk
   setInterval(() => {
     refresh()
     draw()
+    // A row approved here waits for its merge: GitHub is asked at most every minute while one does.
+    if (Date.now() - mergedAt > 60 * 1000) checkMerged()
   }, 30 * 1000)
   // GitHub changes without the board knowing (a review, a push): ask again every few minutes.
   setInterval(loadPrs, 3 * 60 * 1000)

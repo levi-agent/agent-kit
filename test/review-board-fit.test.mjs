@@ -186,7 +186,7 @@ describe('1. order of stops: a result comes from the board’s ready to approve'
 
   it('the detail says it is ready to approve on the board', () => {
     const t = render({ items: [byId['mb/1']], sel: 0, now: NOW }, 100, 50).map((l) => l.t).join('\n')
-    assert.match(t, /▸ result tinybreath +3m {2}a singing bowl ends the session/)
+    assert.match(t, /▸ \? result tinybreath +3m {2}a singing bowl ends the session/)
     assert.match(t, /Ready to approve on the board: Review passed/)
     assert.match(t, /a approve \+ merge/)
   })

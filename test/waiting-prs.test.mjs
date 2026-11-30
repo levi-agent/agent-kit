@@ -292,7 +292,8 @@ describe('the screen: PRs next to designs', () => {
     assert.match(t, /CI failing: tests/)
     assert.doesNotMatch(t, /DRAFT|[Mm]ark it ready|gh pr ready/, 'nothing asks him to mark a draft ready')
     assert.match(t.replace(/\s+/g, ' '), /Approve it on GitHub: a approves it here as you \(it asks first\), c comments, b requests changes; ⏎ copies its link, o opens it\. GitHub shows it as a draft; approve it all the same\./)
-    assert.match(t, /▸ GitHub /, 'its row reads GitHub, like any PR that waits for his approval')
+    assert.match(t, /▸ ✗ GitHub /, 'its row reads GitHub, like any PR that waits for his approval')
+    assert.match(t, /✗ CI failing/, 'its mark says CI fails, in words in the detail')
   })
 
   it('a draft whose task still reads working says so in its detail', () => {

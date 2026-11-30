@@ -45,7 +45,7 @@ import {
 } from './lib/review.mjs'
 import { check, passes } from './lib/review-check.mjs'
 import { ownerLogin } from './lib/pr-review.mjs'
-import { collectPrs, slugOf } from './lib/waiting-prs.mjs'
+import { collectPrs, prStates, slugOf } from './lib/waiting-prs.mjs'
 
 const PLUGIN = 'agent-kit.review'
 const env = process.env
@@ -408,7 +408,7 @@ function cmdNotify() {
 
 async function cmdPane() {
   const { runPane } = await import('./lib/review-pane.mjs')
-  await runPane({ waiting, waitingPrs, board, data, STATE, statusFile, skipsFile, approveDetached, openForReview, sendBack, owner: OWNER, repos: thisPanesRepos() })
+  await runPane({ waiting, waitingPrs, prStates: (urls) => prStates(gh, urls), board, data, STATE, statusFile, skipsFile, approveDetached, openForReview, sendBack, owner: OWNER, repos: thisPanesRepos() })
 }
 
 /** Check a spec brief or a result pitch before the stop. The kind is --kind, else the title line's first word. */

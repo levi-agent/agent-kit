@@ -270,10 +270,10 @@ list: approve them there with a key, comment, or ask for changes (GitHub rows be
 ```
  Review list · 4 waiting (1 on GitHub)
  ──────────────────────────────────────────────────────────────
- ▸ result tinybreath    12m  a singing bowl ends the session
-   spec   wavedance      2h  save a mix as a playlist
-   design agent-kit      5h  settings in two taps
-   GitHub app            1d  feat(app): refund button
+ ▸ ? result tinybreath    12m  a singing bowl ends the session
+   ? spec   wavedance      2h  save a mix as a playlist
+   ↺ back   agent-kit      5h  settings in two taps
+   ◷ GitHub app            1d  feat(app): refund button
  ──────────────────────────────────────────────────────────────
   MB-590 · tinybreath (maelstrom) · result ready 12m ago
   feat(tinybreath): singing bowl
@@ -293,7 +293,26 @@ list: approve them there with a key, comment, or ask for changes (GitHub rows be
   b send back  1-9 open link  o open all  y1-9 copy link  s skip
 ```
 
-**Each row** is the kind, the product (a `Product: <name>` line in the brief or the task's
+**Each row** starts with one state mark, in the work board's glyphs and colours, and `?` in the pane lists them
+([`src/lib/review-marks.mjs`](src/lib/review-marks.mjs)). The colours are worked out as the board works them out
+([`src/lib/board-theme.mjs`](src/lib/board-theme.mjs)): herdr's `[theme]` and `[theme.custom]`, with `auto_switch`
+the terminal's appearance (asked every minute; dark when it says nothing), and the greys made readable on the
+terminal's background. None with `NO_COLOR`.
+
+| Mark | Colour | The row |
+|---|---|---|
+| `?` | red | needs your decision (the board's "asks you") |
+| `◇` | grey | approved by you here: the board builds it, waits for CI or merges (the board's own step) |
+| `↺` | amber | changes requested or sent back: with its agent again |
+| `✗` | red | CI failing, or went wrong (a build that never started) |
+| `◷` | grey | CI running (not a moon: on the board a moon says an agent works) |
+| `○` | dim grey (the board's readable to-do grey) | a draft PR whose agent still works on it (the board's "to do") |
+| `✓` | teal | merged or done |
+
+A row approved from the pane that then leaves the list stays, dimmed, for 30 minutes: `◇` until it is merged (GitHub
+says so, asked at most every minute, or the board has its task done), then `✓`. Every mark is one column wide, no emoji.
+
+Then come the kind, the product (a `Product: <name>` line in the brief or the task's
 description, else the repo), the age and one line (the report's message after `Spec ready for review:`,
 else the title). Kinds:
 

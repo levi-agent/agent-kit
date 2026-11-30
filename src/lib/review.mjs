@@ -29,6 +29,7 @@ import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { confirmLine } from './pr-review.mjs'
 import { check, section } from './review-check.mjs'
+import { MARKS, markOf } from './review-marks.mjs'
 
 /** A Claude Artifact link, matched whole: https://claude.ai/artifact/<id> (or /code/artifact/<id>). */
 export const ARTIFACT = /https:\/\/claude\.ai\/(?:code\/)?artifact\/[A-Za-z0-9_-]+/g
@@ -410,7 +411,10 @@ export function unchangedSinceReview(task, worktree, { headOf = () => null, back
  */
 export function collect({ board, data, readFile, mtime, exists = () => false, list = () => [], headOf = () => null, backAt = () => '', slugOf = () => '', now = Date.now() }) {
   const items = []
+  // Tasks the board has done (merged): a row that left the pane after his yes shows ✓ once its task is here.
+  const finished = []
   for (const row of board.list()) {
+    if (row?.id && row.stage === 'done' && !row.archivedAt) finished.push({ id: row.id, pr: row.pr || '' })
     if (!row?.id || row.stage === 'done' || row.archivedAt) continue
     const dir = folder(data, row.id)
     let task = null
@@ -558,7 +562,10 @@ export function collect({ board, data, readFile, mtime, exists = () => false, li
     // The brief and the report together: a new "Design ready" with the same note is a new round.
     it.hash = briefHash(`${it.brief}\n${it.msg}`)
   }
-  return newestFirst(items)
+  const out = newestFirst(items)
+  // Not a row: beside the list, unseen by a comparison of the rows.
+  Object.defineProperty(out, 'finished', { value: finished })
+  return out
 }
 
 /**
@@ -603,6 +610,8 @@ export function merge(tasks = [], prs = []) {
   for (const t of out) {
     if (t.kind === 'pr' || !t.prUrl || !byUrl.has(t.prUrl)) continue
     t.github = byUrl.get(t.prUrl).key
+    // Its CI is the PR's: the row's mark says when it runs or fails.
+    if (byUrl.get(t.prUrl).ci && !t.ci) t.ci = byUrl.get(t.prUrl).ci
     const pr = out.find((p) => p.kind === 'pr' && p.url === t.prUrl)
     if (pr) pr.result = t.key
   }
@@ -909,9 +918,10 @@ export function render(state, cols, rows) {
   const sep = { t: '─'.repeat(W), s: 'dim' }
   const top = []
   const count = items.length
+  const left = items.filter((it) => it.left).length
   const hidden = state.skipped ? ` · ${state.skipped} skipped` : ''
-  const nPr = items.filter((it) => it.kind === 'pr').length
-  const counts = `${count} waiting${nPr ? ` (${nPr} on GitHub)` : ''}`
+  const nPr = items.filter((it) => it.kind === 'pr' && !it.left).length
+  const counts = `${count - left} waiting${nPr ? ` (${nPr} on GitHub)` : ''}${left ? ` · ${left} approved here` : ''}`
   const repos = state.repos ?? []
   const scope = !repos.length ? '' : state.allRepos ? ` · all repos (R: ${repos.join(', ')})` : ` · ${repos.join(', ')}${state.otherRepos ? ` (R: all repos, ${state.otherRepos} more)` : ' (R: all repos)'}`
   top.push({ t: cut(` Review list · ${counts}${hidden}${state.showSkipped ? ' (showing skipped)' : ''}${scope}`, W), s: 'head' })
@@ -929,8 +939,10 @@ export function render(state, cols, rows) {
     const st = state.statusOf?.(it.id)
     const tag = st?.short || (KIND[it.kind] ?? it.kind)
     const product = cut(String(it.product ?? it.repo ?? ''), pw).padEnd(pw)
-    const head = `${i === sel ? '▸' : ' '} ${tag.padEnd(6)} ${product} ${age(it.at, now).padStart(6)}  `
-    top.push({ t: cut(head + (it.line || it.title || ''), W), s: i === sel ? 'sel' : it.kind === 'stuck' ? 'warn' : '' })
+    // One leading state mark per row, in one column (review-marks.mjs): the work board's glyph and colour.
+    const m = markOf(it, st)
+    const head = `${i === sel ? '▸' : ' '} ${m.mark} ${tag.padEnd(6)} ${product} ${age(it.at, now).padStart(6)}  `
+    top.push({ t: cut(head + (it.line || it.title || ''), W), s: i === sel ? 'sel' : it.left ? 'dim' : it.kind === 'stuck' ? 'warn' : '', mark: { at: 2, ink: m.ink, state: m.state } })
   }
   if (count > listRows) top.push({ t: cut(` ${first + 1}-${Math.min(count, first + listRows)} of ${count} (↑↓)`, W), s: 'dim' })
   if (state.prNote) top.push({ t: cut(` ${state.prNote}`, W), s: 'warn' })
@@ -996,6 +1008,13 @@ export function render(state, cols, rows) {
   return [...top, ...shown, ...foot].slice(0, H)
 }
 
+/** The row's mark and what it says, for the detail; a row that left the list says why it still shows. */
+function stateLines(it, st, W) {
+  const m = markOf(it, st)
+  const says = it.left ? `${MARKS[m.state].says} (approved here, it left the list${it.done ? ' and its task is done' : ''}; it shows for a while)` : MARKS[m.state].says
+  return wrap(says, W - 4).map((l, n) => (n ? { t: `   ${l}`, s: 'dim' } : { t: ` ${m.mark} ${l}`, s: 'dim', mark: { at: 1, ink: m.ink, state: m.state } }))
+}
+
 function detailBlocks(it, state, W, now) {
   if (!it) return []
   if (it.kind === 'pr') return prBlocks(it, state, W, now)
@@ -1005,6 +1024,7 @@ function detailBlocks(it, state, W, now) {
   const product = it.product && it.product !== it.repo ? `${it.product} (${it.repo})` : it.repo
   const head = [{ t: cut(` ${it.key} · ${product} · ${what} ${age(it.at, now)} ago`, W), s: it.kind === 'stuck' ? 'warn' : 'head' }]
   for (const l of wrap(it.title, W - 1)) head.push({ t: ` ${l}`, s: '' })
+  head.push(...stateLines(it, st, W))
   if (it.line && it.line !== it.title) for (const l of wrap(it.line, W - 1)) head.push({ t: ` ${l}`, s: 'dim' })
   if (st?.line) for (const l of wrap(st.line, W - 1)) head.push({ t: ` ${l}`, s: st.ok === false ? 'warn' : 'ok' })
   if (it.kind === 'stuck') for (const l of wrap('Its plan was approved, but the build never started (the agent may still be in plan mode, its worktree read-only). f repairs: stop, then delegate.', W - 1)) head.push({ t: ` ${l}`, s: 'warn' })
@@ -1087,6 +1107,7 @@ function prBlocks(it, state, W, now) {
   const st = state.statusOf?.(it.id)
   const head = [{ t: cut(` ${it.key} · ${it.repo} · open ${age(it.at, now)} · approve on GitHub`, W), s: 'head' }]
   for (const l of wrap(it.title, W - 1)) head.push({ t: ` ${l}`, s: '' })
+  head.push(...stateLines(it, st, W))
   if (st?.line) for (const l of wrap(st.line, W - 1)) head.push({ t: ` ${l}`, s: 'ok' })
   if (it.result) for (const l of wrap(`Its result pitch waits in this list too (${it.result}).`, W - 1)) head.push({ t: ` ${l}`, s: 'dim' })
   blocks.push(head)
@@ -1106,6 +1127,10 @@ function prBlocks(it, state, W, now) {
 }
 
 function helpBlocks(W) {
+  // The row marks first: what each leading icon says (the work board's glyphs and colours).
+  const legend = [{ t: ' Row marks', s: 'head' }]
+  for (const [state, m] of Object.entries(MARKS)) for (const [n, l] of wrap(m.says, W - 4).entries()) legend.push(n ? { t: `   ${l}`, s: '' } : { t: ` ${m.mark} ${l}`, s: '', mark: { at: 1, ink: m.ink, state } })
+  legend.push({ t: '', s: '' })
   const lines = [{ t: ' Keys', s: 'head' }]
   const help = [
     ['↑↓ j k', 'choose a row (newest first)'],
@@ -1128,5 +1153,5 @@ function helpBlocks(W) {
     lines.push({ t: cut(` ${k}`, W), s: 'head' })
     for (const l of wrap(v, W - 4)) lines.push({ t: `    ${l}`, s: '' })
   }
-  return [lines]
+  return [legend, lines]
 }
