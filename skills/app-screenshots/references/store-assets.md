@@ -55,8 +55,9 @@ screenshots go up by hand in App Store Connect for now.
 Two optional images per localization, new with iOS/iPadOS 27, made by default for every iOS
 submission. From [creative assets specifications](https://developer.apple.com/help/app-store-connect/reference/app-information/creative-assets-specifications)
 and [managing assets](https://developer.apple.com/help/app-store-connect/manage-app-information/manage-your-app-store-assets),
-checked against the App Store Connect API's own spec list (`GET /v1/appAssetLibraryRefData`),
-2026-11-29:
+read 2026-11-29. The safe areas are on that page only: the App Store Connect API's spec list
+(`GET /v1/appAssetLibraryRefData`) confirms the sizes, formats and the no-alpha rule but carries
+no safe area. The 1920x1280 safe area is the largest one halved, not an Apple figure:
 
 | Asset | Size | Art safe area (x, y, w, h) | API placement type |
 |---|---|---|---|
