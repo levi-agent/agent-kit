@@ -1,10 +1,12 @@
 # Editor / QA: measured checks and the scored critique
 
 The Editor does not say a film looks right: it measures the encoded file against the style's QA
-profile and scores the beats from images it opened. Two checks, neither optional.
+profile and scores the beats from images it opened. Two checks, neither optional, and a third
+on a feed film.
 
 **Gate: the QA gate.** `qa.mjs` prints `QA PASSED` on the encoded file of every cut, every beat
-scores 8 or higher in the critique (or a line says why one stays), and the pop scan is read.
+scores 8 or higher in the critique (or a line says why one stays), the pop scan is read, and a
+feed film answers yes to every check of the five steps.
 **Artifact:** the `<video>.qa.json` report, and the critique blocks in the README.
 
 ## Render, then measure
@@ -71,6 +73,14 @@ sheet, the phone sheet and the `cuts` sheet, open them, score every beat 1 to 10
 run the fixed defect list on every beat, fix the 3 worst problems, render again, stop when every score is 8 or higher. Run it at the
 gates: the four stills, the full pass, and the final on the encoded file. The scores go in the
 README next to earshot's and `qa.mjs`'s.
+
+## The feed check
+
+A film for a feed is watched once more, at full length on a phone, against the five steps of
+[feed.md](../references/feed.md): stop, stay, feel, finish, send. Each check is a yes or a no from
+the encoded file, not from the beat sheet. Example: the beat sheet says the product waits for b34,
+but the encoded hook shows the app's notification at 1.2 s: that is a no on "stay". A no blocks
+the QA gate like a score under 8. The block goes in the README beside the critique.
 
 ## Effort
 

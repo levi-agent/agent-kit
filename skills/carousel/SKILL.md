@@ -109,6 +109,10 @@ so. A feature that spans two products is posted once per product, each in its ow
    claim (a `cover`, `photo`, `stat` or `listicle`), not a continuation. **Every slide earns the
    next swipe**: set `loop` (up to 40 characters, replaces "Swipe" in the footer: "the fix, next")
    or number the slides. **Exactly one call to action**, once, matching the intake's action.
+   **The app is on a slide by slide 3**, as a product slide (`feature`, `screen`, `chat`, a drawn
+   product) or the CTA: many people never swipe to the end. A deck that keeps the app back until the
+   last slide fails. In a story deck (`lettered`, `photo`, `listicle`) the CTA goes on slide 3 and the
+   story goes on after it; the closing slide says where.
 4. **Images are recipes, not files.** List cuts of the app's real screenshots under `crops`; the
    renderer runs them into `out/assets/` first and a slide points at the result:
 
@@ -246,8 +250,11 @@ hint.
 
 - Hook: one specific promise in at most 10 words, in the audience's words; the deck delivers it.
 
-- One idea per slide. The cover stops the scroll on its own; the last slide says what to do
-  next, the closing slide says where.
+- One idea per slide. The cover stops the scroll on its own; the app is on a slide by slide 3 (a
+  product slide or the CTA), the action is asked once, and the closing slide says where.
+- Is the app woven into the story? It shows up as the thing the person in the story uses, not as
+  a slide that breaks off to advertise. Example: "day 3 of waking at 5, the alarm app finally
+  stopped me hitting snooze" passes; a run of tips with "Download our app!" bolted on fails.
 - Length: cover headline at most 10 words, titles 14, body 30; lettered slides 2 to 4 short
   lines. When it does not fit at the fixed type size, cut words; never shrink the type.
 - One accent per carousel, on the cover: the last two or three words of the headline.
@@ -255,7 +262,8 @@ hint.
   result is the only number we lead with, and it is real.
 - The CTA matches the landing's and does not contradict the plan: a paid feature does not end
   on a "start free" button. Link the feature's own landing page when it has one.
-- Theme rhythm: a dark cover and a dark CTA frame light content slides.
+- Theme rhythm: a dark cover and a dark CTA stand out from light content slides, wherever the CTA
+  sits.
 - A mascot is openly the brand's character. No slide pretends to be a real person, a user or
   a review. AI-made imagery carries the platform's AI label.
 - Alt text per lettered slide: what the mascot does, then the slide's text.

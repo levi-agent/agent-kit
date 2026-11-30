@@ -66,6 +66,9 @@ b16 to b24 | the drop | Words: FAST. SIMPLE. YOURS. | ground flips | impact on b
   125, an energetic one 110 to 130, kinetic 128 to 175.
 - The turn lands on a bar line and on the music's drop. Big changes on multiples of 4 beats.
 - The hook is inside 2 s. Something new and visible every 3 to 5 s.
+- A film for a feed passes the five steps of [feed.md](../references/feed.md) before the beat gate:
+  a known format with one broken expectation, no product in the first 2 s, beats joined by "but"
+  or "therefore", and a one-sentence retell written above the beat map.
 - Every on-screen line is a claim with a row in the claims ledger.
 - A hook variant (`?hook=problem`), a CTA variant and a format variant are each their own line
   of the sheet and their own approved still, built only after one cut is approved.

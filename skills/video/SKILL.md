@@ -63,6 +63,7 @@ video/
 │   ├── craft.md           # the house look and the motion and sound rules, the gotchas
 │   ├── moves.md           # the catalog: 16 moves, when to reach for each
 │   ├── briefs.md          # the director's brief, naming a look, seven structures
+│   ├── feed.md            # a feed film's five steps: stop, stay, feel, finish, send
 │   ├── critique.md        # the scored visual critique loop (the twin of earshot)
 │   ├── qa.md              # what qa.mjs measures and where the numbers come from
 │   ├── render.md          # what render.mjs guards and why
@@ -85,11 +86,13 @@ A film is source code and lives in the repo, one folder per film (the repo's not
 
 1. **Producer**: read what the repo answers, close every gap, price every paid step, write the
    brief. Setup once per machine: [setup.md](references/setup.md).
-2. **Director**: choose the style, write the beat sheet, render four stills and score them.
+2. **Director**: choose the style, write the beat sheet, render four stills and score them. A
+   film for a feed is checked against [feed.md](references/feed.md)'s five steps.
 3. **Designer**: the look book and the brand's tokens on those stills.
 4. **Animator**: copy the style's starter, build, `--stills`, `--purity`.
 5. **Sound**: fit the music (`beats.py --bpm`), write cues in beats, mix to -14 LUFS, earshot.
-6. **Editor**: `render.mjs`, `qa.mjs --style <style>`, `popscan.py`, the scored critique.
+6. **Editor**: `render.mjs`, `qa.mjs --style <style>`, `popscan.py`, the scored critique, and the
+   five steps on a feed film's final cut.
 7. **Delivery**: every format, each measured, the user's yes, then the store and the post.
 
 A note that adds a scene, changes the story or swaps the song is not a revision: it goes back to

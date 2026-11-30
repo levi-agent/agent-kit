@@ -37,6 +37,16 @@ it can be a loop too). A film that has to be understood in order is not ambient.
 7. **The mark, if any**: the brand's own SVG file, one place, at most 0.14 of the short side, static.
 8. **No sound, no text, no call to action.** `validateSpec` rejects `audio`, `music`, `cta`, `text`.
 
+## Not for a feed
+
+This kit makes the store loop only: a poster beside a button, where the five steps of
+[feed.md](../../references/feed.md) do not apply. It has no 9:16 frame, no phone or picture layer,
+and nothing may change between cycles, so it cannot make a feed film. Is the film for a feed (an
+ASMR or wallpaper film)? Then build it in the [story](../story/STYLE.md) style and pass feed.md
+there. The loop's palette and layers can be its look reference, and the phone wearing the
+wallpaper is a plate. Example: rain on glass for two seconds, no app icon, then the phone on the
+nightstand with the rain as its wallpaper; the sharer says "this is my phone now".
+
 ## Pacing
 
 A cycle of 4 to 12 s for the slow things (light, ring drift), 2 to 4 cycles in 12 s at most. A ring

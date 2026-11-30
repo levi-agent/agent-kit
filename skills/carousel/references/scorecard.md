@@ -15,7 +15,7 @@ whatever the total. `render.mjs --strict` fails below that.
 | Promise kept (`promise`) | 3 | The slides deliver exactly what the cover promised: the number, the list length, the answer. 0 = bait. |
 | One idea per slide (`oneIdea`) | 2 | Each slide says one thing and earns the next swipe (a tease in the swipe hint, numbering, an open question). |
 | Legibility at phone size (`legibility`) | 2 | Read on a phone held at arm's length: type large, contrast high, no line that needs zooming, the renderer reports nothing. |
-| CTA clarity (`cta`) | 2 | Exactly one action, said once, matching the intake's action and the landing page. |
+| CTA clarity (`cta`) | 2 | Exactly one action, said once, matching the intake's action and the landing page, and the app is on a slide by slide 3. 0 = the app first appears on the last slide. |
 | Honesty (`honesty`) | 2 | Every claim and number is true and has a source; every image shows what it claims; no invented customer, review or urgency. Anything less than 2 stops the carousel. |
 | Platform fit (`platformFit`) | 2 | Format, length and caption suit the platform: 9:16 central band for TikTok, searchable caption, 4 to 8 hashtags, alt text. |
 

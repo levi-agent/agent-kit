@@ -25,6 +25,18 @@ A carousel is one row of an experiment, never just a post. The repo's notes
 6. Write every loser as a lesson in the register: the angle, the numbers, one sentence on why it
    probably lost. Do not retry a lost angle without a new reason.
 
+## Patience and volume
+
+- **Has the format had about 20 posts on one account before you judge it?** Reach on a new
+  account or a new format is noisy, and the first breakout often comes late. Example: a slideshow
+  format with 12 flat posts keeps running; at 20 flat posts it is written up as a lesson.
+- **Is volume counted per account?** Two accounts posting three a day is three a day each, and
+  each account's numbers are read on their own. Example: account A's medians say nothing about
+  whether account B can post more.
+- **Do the medians still hold before volume goes up?** Raise the posts a day on an account only
+  while its median views and saves per post over the last 20 posts stay where they were. When the
+  median drops, go back to the last rate that held.
+
 ## Angle batches
 
 ```bash

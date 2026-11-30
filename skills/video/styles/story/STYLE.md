@@ -48,6 +48,24 @@ the wordmark and the button; the starter uses system faces, the Designer role sw
 7. A generated picture is checked at 100% for makers' logos and brand marks (see Pictures); a plate
    with `src` and no `checked: true` fails validation.
 
+## In a feed
+
+A story film posted to a feed passes the five steps of [feed.md](../../references/feed.md). What
+they ask of this style in particular:
+
+- The hook is a known format with one broken expectation, and it shows no product: the product
+  waits for the end card, as the Keep list above says (a product that appears last).
+- The first 2 s open one question and orient: the place, the person, the mood and where to look
+  are all in the first plate. Example: the starter's night window, one lit desk, the moon to
+  watch.
+- Every line can be pictured, and the chain of whys ends in the person's life (the night that ends
+  earlier), not in a feature.
+- Every plate and cut-in adds something new and every object shown early pays off: the starter's
+  cup comes back in the morning plate. A plate that only repeats the last one is cut.
+- Read the beat reasons in order: hook, but setup, therefore turn, therefore payoff. A pair that
+  only takes "and then" is rewritten or cut.
+- The README carries the one-sentence retell and what the sharer gets to say about themselves.
+
 ## Pacing in beats
 
 At 100 BPM a beat is 0.6 s. The starter: hook b0 to 8 (window, the moon on b5), setup b8 to 24 (desk,
