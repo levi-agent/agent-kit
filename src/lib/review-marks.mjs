@@ -4,8 +4,10 @@
  * colour each state takes). Where a row's state means what a board state means, it takes that state's mark:
  *
  *   ?  red     needs your decision          the board's "asks you" (a task blocked on a question)
- *   ?  red     approve again: head moved    a PR he approved at an older commit; the push since is not one the
- *                                          carry rule keeps (KIT-21), so GitHub's "approved" does not pass the gate
+ *   !  red     approve again: head moved    a PR he approved at an older commit; the push since is not one the
+ *                                          carry rule keeps (KIT-21), so GitHub's "approved" does not pass the gate.
+ *                                          The board's "a yes or no" (a task blocked on a permission): his yes once
+ *                                          more, not a first decision, so the list tells it from ? at a glance
  *   ◇  check   approved by you, waits       the board's own step (it checks, waits for GitHub's checks, merges)
  *   ↺  yellow  changes requested / sent back  back with its agent; yellow is the board's "an agent works"
  *   ✗  red     CI failing, or went wrong    the board's "went wrong"
@@ -22,7 +24,7 @@ import { fgbgLight, herdrConfig, readConfig, resolve, sgr } from './board-theme.
 /** Each state: its mark, the board's ink for it, and what the legend says. In the legend's order. */
 export const MARKS = {
   decide: { mark: '?', ink: 'red', says: 'needs your decision: approve, or send back' },
-  again: { mark: '?', ink: 'red', says: 'approve again: head moved since your approval (the merge gate does not count it)' },
+  again: { mark: '!', ink: 'red', says: 'approve again: head moved since your approval (the merge gate does not count it)' },
   approved: { mark: '◇', ink: 'check', says: 'approved by you: the board builds it, waits for CI or merges' },
   back: { mark: '↺', ink: 'yellow', says: 'changes requested or sent back: with its agent again' },
   failing: { mark: '✗', ink: 'red', says: 'CI failing, or went wrong' },

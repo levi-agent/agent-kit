@@ -216,7 +216,7 @@ describe('2. a refused approve always says why', () => {
   })
 })
 
-describe('3. a PR whose head moved past his approval: ? approve again', () => {
+describe('3. a PR whose head moved past his approval: ! approve again', () => {
   // maelstrom#762: his approval is at 90fb437, the agent pushed a commit of its own since; the merge gate refuses it.
   const moved = () => judge(pr({ reviews: approvedAt(OLD) }), repo, ctx())
 
@@ -230,13 +230,12 @@ describe('3. a PR whose head moved past his approval: ? approve again', () => {
     assert.equal(judge(pr({ reviewDecision: 'REVIEW_REQUIRED' }), repo, ctx()).headMoved, false, 'never approved: a plain decision')
   })
 
-  it('its mark is ?, its words "approve again: head moved", never ◇ approved by you', () => {
+  it('its mark is ! and its tag "again", its words name both commits, never ◇ approved by you', () => {
     const it0 = moved()
-    assert.deepEqual(markOf(it0, null), { state: 'again', mark: '?', ink: 'red' })
+    assert.deepEqual(markOf(it0, null), { state: 'again', mark: '!', ink: 'red' })
     const t = text(render({ items: [it0], sel: 0, now: NOW }, 100, 60))
-    assert.match(t, /▸ \? GitHub/)
-    assert.match(t, / \? approve again: head moved since your approval/)
-    assert.match(t.replace(/\s+/g, ' '), /You approved 90fb437; the head is 5e38425 now/)
+    assert.match(t, /▸ ! again /, 'the row: its own mark and tag, not "? GitHub" as a PR he never approved')
+    assert.match(t.replace(/\s+/g, ' '), / ! approve again: you approved 90fb437, the head is 5e38425 now, and more than a base merge came since: the merge gate does not count it\./)
     assert.doesNotMatch(t, /◇|approved by you/)
   })
 
@@ -265,9 +264,9 @@ describe('3. a PR whose head moved past his approval: ? approve again', () => {
   })
 
   it('the legend lists it', () => {
-    assert.equal(MARKS.again.mark, '?')
+    assert.equal(MARKS.again.mark, '!')
     const lines = render({ items: [moved()], sel: 0, now: NOW, mode: 'help' }, 120, 80)
-    assert.ok(lines.some((l) => l.t.startsWith(` ? ${MARKS.again.says}`)))
+    assert.ok(lines.some((l) => l.t.startsWith(` ! ${MARKS.again.says}`)))
   })
 })
 

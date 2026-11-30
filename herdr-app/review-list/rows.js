@@ -30,14 +30,23 @@ export function age(at, now = Date.now()) {
   return `${Math.floor(h / 24)}d`;
 }
 
-/** One row: kind, product, age, one line. */
+/** The PR a row waits on GitHub for: a PR row's own, a result's folded PR (`pr`); null for none. */
+export const prOf = (it) => (it?.kind === "pr" ? it : it?.pr ?? null);
+
+/** Whether he approved the row's PR at an older commit and must approve its head again (the pane's ! mark). */
+export const again = (it) => Boolean(it?.headMoved || prOf(it)?.headMoved);
+
+/**
+ * One row: kind, product, age, one line. A row whose PR he must approve again says "again" where the kind stands,
+ * a folded result too: this list has no mark column, so the word tells it from a PR he never approved.
+ */
 export function row(it, now = Date.now()) {
-  return { id: String(it.ref || it.key || ""), kind: KIND[it.kind] ?? it.kind, product: String(it.product ?? it.repo ?? ""), age: age(it.at, now), line: String(it.line || it.title || "") };
+  return { id: String(it.ref || it.key || ""), kind: again(it) ? "again" : KIND[it.kind] ?? it.kind, product: String(it.product ?? it.repo ?? ""), age: age(it.at, now), line: String(it.line || it.title || "") };
 }
 
-/** The header: how many wait, and how many of them on GitHub. */
+/** The header: how many wait, and how many of them on GitHub (a result with its PR folded in counts there too). */
 export function header(items) {
-  const gh = items.filter((it) => it.kind === "pr").length;
+  const gh = items.filter((it) => prOf(it) || it.github).length;
   return `Review list · ${items.length} waiting${gh ? ` (${gh} on GitHub)` : ""}`;
 }
 
@@ -90,7 +99,13 @@ export function notes(it) {
   }
   const gaps = (it.findings ?? []).filter((f) => f.level === "error").map((f) => f.what);
   if (gaps.length) out.push({ text: `Not complete: ${gaps.join("; ")}.`, level: "warn" });
-  if (it.github) out.push({ text: `Its PR ${it.github} also needs your approval on GitHub. In the review pane (prefix+y) a approves both; here, approve the PR on GitHub first, then the result (the board merges it).`, level: "warn" });
+  if (it.github) {
+    // The PR's own words: approve again (both commits) when the head moved past his approval, then why it waits.
+    const p = it.pr ?? {};
+    const why = (p.why ?? []).filter((w) => !/^approve again\b/.test(w));
+    if (again(it)) out.push({ text: `Approve again: you approved ${String(p.approvedAt ?? "").slice(0, 7) || "an older commit"} of its PR ${it.github}, the head is ${String(p.head ?? "").slice(0, 7) || "newer"} now, and more than a base merge came since: the merge gate does not count it.`, level: "warn" });
+    out.push({ text: `Its PR ${it.github} also needs your approval on GitHub${again(it) ? " again" : ""}${why.length ? ` (${why.join("; ")})` : ""}. In the review pane (prefix+y) a approves both; here, approve the PR on GitHub first, then the result (the board merges it).`, level: "warn" });
+  }
   if (it.ready) out.push({ text: `Ready to approve on the board${it.boardSays ? `: ${it.boardSays}` : ""}.`, level: "dim" });
   else if (it.lost) out.push({ text: `The board marked it an error after it was ready to approve (${it.boardSays || "no message"}). a puts it back on the board's finish line: it returns as ready to approve, and nothing merges before your next a.`, level: "warn" });
   else if (it.specEnded) out.push({ text: "Its agent ended its turn instead of stopping, so the board opened a PR for the spec alone. a tells it to build (nothing merges), b sends the spec back.", level: "warn" });

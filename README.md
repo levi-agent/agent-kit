@@ -310,7 +310,7 @@ terminal's background. None with `NO_COLOR`.
 | Mark | Colour | The row |
 |---|---|---|
 | `?` | red | needs your decision (the board's "asks you") |
-| `?` | red | approve again: head moved. A PR you approved at an older commit, and what came since is not a base-branch merge the carry rule keeps, so the merge gate does not count it (the detail names both commits) |
+| `!` | red | approve again: head moved (the board's "a yes or no"; the row's tag says `again`). A PR you approved at an older commit, and what came since is not a base-branch merge the carry rule keeps, so the merge gate does not count it (the detail names both commits in its first line, the decision right below) |
 | `◇` | grey | approved by you here: the board builds it, waits for CI or merges (the board's own step) |
 | `↺` | amber | changes requested or sent back: with its agent again |
 | `✗` | red | CI failing, or went wrong (a build that never started) |
@@ -319,7 +319,7 @@ terminal's background. None with `NO_COLOR`.
 | `✓` | teal | merged or done |
 
 A pane status counts for a PR only at the head it was made at: once the PR moves past it, the row is yours to decide
-again (`? approve again`), never `◇`. `?` puts the marks, a word each, in the footer, and
+again (`! approve again`), never `◇`. `?` puts the marks, a word each, in the footer (their last line also says `? or Esc closes, J/K scroll`), and
 keeps the selected row's detail on screen, also on a short pane: what each mark says in full and the keys follow the
 detail, J/K and PgDn/PgUp scroll there, `?` or Esc closes.
 
@@ -332,7 +332,8 @@ a PR with no board task: `#1646`). **A task's result and its PR are one row**, t
 why the PR needs you on GitHub, and `a` asks once, then approves the PR on GitHub as you at the head shown and,
 only when GitHub took it, the result on the board (which merges it); `c` comments on the PR, `b` sends the result
 back. A refusal from GitHub stops it there, with the reason. The herdr app mod shows the same row, but it cannot
-post to GitHub: there the PR is approved on GitHub first.
+post to GitHub: there the PR is approved on GitHub first. The result row folds the PR its report names (the board's
+task tag only when it names none), so `a` never approves another PR of the same task.
 
 Then come the kind, the product (a `Product: <name>` line in the brief or the task's
 description, else the repo), the age and one line (the report's message after `Spec ready for review:`,
@@ -465,7 +466,8 @@ run app commands. So the review list ships for it as a mod, `herdr-app/review-li
   same from a shell.
 - The same list: it runs `agent-kit review list --json` every 30 seconds and draws its rows natively:
   kind, product, age, one line, newest first, the detail with every link whole and "Not complete: …"
-  when the brief or pitch has gaps.
+  when the brief or pitch has gaps. A row whose PR you must approve again reads `again` where its kind stands
+  (in red; a result with its PR folded in too), and its detail says so with both commits, then the PR's why.
 - Its keys (they lag behind the herdr pane's: there `⏎` copies the link and `p` opens Plannotator, and a
   GitHub row approves, comments and requests changes): `↑`/`↓` (or `j`/`k`) move, `⏎` opens the brief in Plannotator in a new tab
   (`agent-kit review doc`) or a GitHub row in the browser, `a` asks once and then approves

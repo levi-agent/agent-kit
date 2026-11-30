@@ -223,7 +223,7 @@ export default class ReviewList extends View {
           .bg(on ? t.selected : t.surface).hover((s) => s.bg(on ? t.selected : t.hover))
           .on_click((_e, cx) => { this.sel = i; this.asking = null; this.status = ""; this.handle.focus(); cx.notify(); })
           .child(div().w(104).flex_none().text_color(t.foreground).truncate().child(r.id))
-          .child(div().w(54).flex_none().font_semibold().text_color(x.kind === "pr" ? t.muted : t.accent).child(r.kind))
+          .child(div().w(54).flex_none().font_semibold().text_color(r.kind === "again" ? t.blocked : x.kind === "pr" ? t.muted : t.accent).child(r.kind))
           .child(div().w(96).flex_none().text_color(t.muted).truncate().child(r.product))
           .child(div().w(52).flex_none().text_color(t.dim).child(r.age))
           .child(div().flex_1().min_w(0).text_color(t.foreground).truncate().child(r.line));

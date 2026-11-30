@@ -614,8 +614,8 @@ export function byRepo(items = []) {
 export const newestFirst = (items) => [...items].sort((a, b) => (b.at || 0) - (a.at || 0))
 
 /**
- * The whole list for the pane: the tasks and the PRs, newest first. A PR that is also a result's PR keeps
- * its own row (its approval stays on GitHub); both rows say so.
+ * The whole list for the pane: the tasks and the PRs, newest first. A result and the PR it names are one row (its
+ * `pr`); every other PR keeps a row of its own.
  */
 export function merge(tasks = [], prs = [], { keyOf = () => '' } = {}) {
   const out = tasks.map((t) => ({ ...t }))
@@ -623,7 +623,12 @@ export function merge(tasks = [], prs = [], { keyOf = () => '' } = {}) {
   for (const t of out) {
     if (t.kind !== 'result') continue
     // A task's result and its PR are one row: approving the result is the GitHub approval when the PR needs one.
-    const p = prs.find((x) => (t.prUrl && x.url === t.prUrl) || (x.task && x.task === t.id))
+    // The PR the result names: its report was reviewed on that one, and a approves it on GitHub (src/review.mjs finds
+    // it by this URL too). Only a result that names none takes the waiting PR tagged with its task; one that names
+    // another PR leaves that PR its own row, so a never approves a PR the result did not name.
+    const free = (x) => !folded.has(x.id)
+    const want = sameUrl(t.prUrl)
+    const p = want ? prs.find((x) => free(x) && sameUrl(x.url) === want) : prs.find((x) => free(x) && x.task && x.task === t.id)
     if (!p) continue
     folded.add(p.id)
     t.pr = p
@@ -636,6 +641,9 @@ export function merge(tasks = [], prs = [], { keyOf = () => '' } = {}) {
   const rest = prs.filter((p) => !folded.has(p.id)).map((p) => ({ product: p.repo, line: p.title, ...p }))
   return newestFirst([...out, ...rest].map((it) => ({ ...it, ref: refOf(it, keyOf) })))
 }
+
+/** A PR URL to compare: no trailing slash, query or fragment, GitHub's owner and repo in any case. */
+const sameUrl = (url = '') => String(url).trim().replace(/[?#].*$/, '').replace(/\/+$/, '').toLowerCase()
 
 /** A board task id as the owner says it: `agent-kit/23` → KIT-23 (keyOf: repo → its key); a KEY-n stays. */
 export function taskRef(id = '', keyOf = () => '') {
@@ -1002,10 +1010,11 @@ export function render(state, cols, rows) {
     // More than one repo: a line naming the repo where its rows begin (and atop the window).
     if (grouped && (i === first || items[i - 1].repo !== it.repo)) top.push({ t: cut(` ── ${it.repo} ${'─'.repeat(Math.max(0, W - String(it.repo).length - 5))}`, W), s: 'dim' })
     const st = current(it, state.statusOf?.(it.id))
-    const tag = st?.short || (KIND[it.kind] ?? it.kind)
-    const product = cut(String(it.product ?? it.repo ?? ''), pw).padEnd(pw)
     // One leading state mark per row, in one column (review-marks.mjs): the work board's glyph and colour.
     const m = markOf(it, st)
+    // A PR to approve again says so in its tag too, not "GitHub" as one he never approved.
+    const tag = st?.short || (m.state === 'again' && it.kind === 'pr' ? 'again' : KIND[it.kind] ?? it.kind)
+    const product = cut(String(it.product ?? it.repo ?? ''), pw).padEnd(pw)
     const ref = rw ? `${cut(String(it.ref ?? ''), rw).padEnd(rw)} ` : ''
     const head = `${i === sel ? '▸' : ' '} ${m.mark} ${ref}${tag.padEnd(6)} ${product} ${age(it.at, now).padStart(6)}  `
     top.push({ t: cut(head + (it.line || it.title || ''), W), s: i === sel ? 'sel' : it.left ? 'dim' : it.kind === 'stuck' ? 'warn' : '', mark: { at: 2, ink: m.ink, state: m.state } })
@@ -1029,7 +1038,7 @@ export function render(state, cols, rows) {
     for (const l of wrap(`> ${state.input ?? ''}▏`, W)) foot.push({ t: l, s: '' })
   } else if (mode === 'help') {
     // The legend in the footer, a few lines whatever the pane's height: the detail above it stays on screen.
-    foot.push(...legendLines(W), { t: cut(' ? or Esc closes · J/K, PgDn/PgUp scroll · the keys are below the detail', W), s: 'dim' })
+    foot.push(...legendLines(W))
   } else {
     const keys = cur?.kind === 'pr' ? PR_KEYS : KEYS.map(([k, v]) => [k, k === 'a' ? APPROVES[cur?.kind] ?? v : v])
     const parts = keys.map(([k, v]) => `${k} ${v}`)
@@ -1083,8 +1092,15 @@ export function render(state, cols, rows) {
 /** The row's mark and what it says, for the detail; a row that left the list says why it still shows. */
 function stateLines(it, st, W) {
   const m = markOf(it, st)
-  const says = it.left ? `${MARKS[m.state].says} (approved here, it left the list${it.done ? ' and its task is done' : ''}; it shows for a while)` : MARKS[m.state].says
-  return wrap(says, W - 4).map((l, n) => (n ? { t: `   ${l}`, s: 'dim' } : { t: ` ${m.mark} ${l}`, s: 'dim', mark: { at: 1, ink: m.ink, state: m.state } }))
+  // Approve again names both commits in the one line, so the decision below it stays on a short pane.
+  const says = m.state === 'again' ? againSays(it.kind === 'pr' ? it : it.pr ?? it) : it.left ? `${MARKS[m.state].says} (approved here, it left the list${it.done ? ' and its task is done' : ''}; it shows for a while)` : MARKS[m.state].says
+  const s = m.state === 'again' ? 'warn' : 'dim'
+  return wrap(says, W - 4).map((l, n) => (n ? { t: `   ${l}`, s } : { t: ` ${m.mark} ${l}`, s, mark: { at: 1, ink: m.ink, state: m.state } }))
+}
+
+/** Approve again, with both commits: what he approved, the head now, and why the merge gate does not count it. */
+export function againSays(p = {}) {
+  return `approve again: you approved ${String(p.approvedAt ?? '').slice(0, 7) || 'an older commit'}, the head is ${String(p.head ?? '').slice(0, 7) || 'newer'} now, and more than a base merge came since: the merge gate does not count it.`
 }
 
 function detailBlocks(it, state, W, now) {
@@ -1108,8 +1124,7 @@ function detailBlocks(it, state, W, now) {
   }
   if (it.pr) {
     const p = it.pr
-    for (const l of wrap(`Its PR ${p.key} also needs your approval on GitHub (${p.why.join('; ')}; ${CI[p.ci] ?? p.ci}). a approves both: the PR on GitHub as you, at ${String(p.head).slice(0, 7)}, then the board merges it.`, W - 1)) head.push({ t: ` ${l}`, s: 'warn' })
-    if (p.headMoved) for (const l of wrap(`You approved ${String(p.approvedAt).slice(0, 7) || 'an older commit'} of its PR; the head is ${String(p.head).slice(0, 7)} now, so the merge gate does not count it. a approves the head.`, W - 1)) head.push({ t: ` ${l}`, s: 'warn' })
+    for (const l of wrap(`Its PR ${p.key} also needs your approval on GitHub${p.headMoved ? ' again' : ''} (${[...p.why.filter((w) => !/^approve again\b/.test(w)), CI[p.ci] ?? p.ci].join('; ')}). a approves both: the PR on GitHub as you, at ${String(p.head).slice(0, 7)}, then the board merges it.`, W - 1)) head.push({ t: ` ${l}`, s: 'warn' })
   }
   if (it.ready) for (const l of wrap(`Ready to approve on the board${it.boardSays ? `: ${it.boardSays}` : ''}`, W - 1)) head.push({ t: ` ${l}`, s: 'dim' })
   else if (it.lost) for (const l of wrap(`The board marked it an error after it was ready to approve (${it.boardSays || 'no message'}). a puts it back on the board's finish line (herdr-projects finish): it returns as ready to approve, and nothing merges before your next a.`, W - 1)) head.push({ t: ` ${l}`, s: 'warn' })
@@ -1218,14 +1233,13 @@ function prBlocks(it, state, W, now) {
   const head = [{ t: cut(` ${it.key} · ${it.repo} · open ${age(it.at, now)} · approve on GitHub`, W), s: 'head' }]
   for (const l of wrap(it.title, W - 1)) head.push({ t: ` ${l}`, s: '' })
   head.push(...stateLines(it, st, W))
-  if (it.headMoved) for (const l of wrap(`You approved ${String(it.approvedAt).slice(0, 7) || 'an older commit'}; the head is ${String(it.head).slice(0, 7)} now, and what came since is not only a merge of the base branch, so the merge gate does not count your approval. Look again, then a approves the head.`, W - 1)) head.push({ t: ` ${l}`, s: 'warn' })
   if (st?.line) for (const l of wrap(st.line, W - 1)) head.push({ t: ` ${l}`, s: st.ok === false ? 'warn' : 'ok' })
   if (it.result) for (const l of wrap(`Its result pitch waits in this list too (${it.result}).`, W - 1)) head.push({ t: ` ${l}`, s: 'dim' })
   blocks.push(head)
   // The decision before anything else: above the keys, the link, why and CI.
   blocks.push(prDecision(it, W))
   // The board opens every PR as a draft: that is its way, not a step for him. GitHub takes his approval on a draft.
-  blocks.push(wrap(`Approve it on GitHub: a approves it here as you (it asks first), c comments, b requests changes; ⏎ copies its link, o opens it.${it.draft ? ' GitHub shows it as a draft; approve it all the same.' : ''}${it.agentWorking ? ' Its task still reads "working" on the board.' : ''}`, W - 1).map((t) => ({ t: ` ${t}`, s: 'ok' })))
+  blocks.push(wrap(`${it.headMoved ? 'Look again, then a approves the head. ' : ''}Approve it on GitHub: a approves it here as you (it asks first), c comments, b requests changes; ⏎ copies its link, o opens it.${it.draft ? ' GitHub shows it as a draft; approve it all the same.' : ''}${it.agentWorking ? ' Its task still reads "working" on the board.' : ''}`, W - 1).map((t) => ({ t: ` ${t}`, s: 'ok' })))
   const link = [{ t: ' Pull request', s: 'dim' }, ...urlLines(it.url, W).map((t) => ({ t, s: 'link', url: it.url }))]
   link.atomic = true
   blocks.push(link)
@@ -1240,20 +1254,27 @@ function prBlocks(it, state, W, now) {
 /** Each mark in a word or two, for the footer's legend while ? is open. */
 export const MARK_WORDS = { decide: 'your decision', again: 'approve again', approved: 'approved by you', back: 'sent back', failing: 'failing', running: 'CI running', draft: 'draft', done: 'done' }
 
-/** The legend as a few footer lines: "? your decision  ? approve again  ◇ approved by you …", each mark in its ink. */
+/** What closes the legend and scrolls under it: the legend's last words, on its last line when there is room. */
+export const LEGEND_KEYS = '· ? or Esc closes, J/K scroll'
+
+/**
+ * The legend as a few footer lines: "? your decision  ! approve again  ◇ approved by you … · ? or Esc closes, J/K
+ * scroll", each mark in its ink. The keys share the marks' last line, so the legend costs no line of the detail.
+ */
 export function legendLines(W) {
   const out = []
   let line = { t: ' ', s: 'dim', marks: [] }
-  for (const [state, m] of Object.entries(MARKS)) {
-    const part = `${m.mark} ${MARK_WORDS[state] ?? state}`
+  const put = (part, mark) => {
     if (line.t.length > 1 && line.t.length + 2 + part.length > W - 1) {
       out.push(line)
       line = { t: ' ', s: 'dim', marks: [] }
     }
     if (line.t.length > 1) line.t += '  '
-    line.marks.push({ at: line.t.length, ink: m.ink, state })
+    if (mark) line.marks.push({ at: line.t.length, ...mark })
     line.t += part
   }
+  for (const [state, m] of Object.entries(MARKS)) put(`${m.mark} ${MARK_WORDS[state] ?? state}`, { ink: m.ink, state })
+  put(LEGEND_KEYS)
   out.push(line)
   return out.map((l) => ({ ...l, t: cut(l.t, W) }))
 }
