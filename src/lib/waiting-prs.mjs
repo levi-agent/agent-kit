@@ -14,12 +14,15 @@
  *   new dependency    a changed package.json gains a runtime dependency (dependencies, peerDependencies),
  *                     or the repo's own `new dependency` status is not green.
  *   repo needs review the repo is in AGENT_KIT_REVIEW_REPOS (every PR there needs the owner's yes).
- * The owner's approval at the PR's head commit lifts the gate reasons; his "changes requested" puts the
+ * The owner's approval at the PR's head commit lifts the gate reasons, and so does an approval at an earlier commit
+ * when everything after it is a merge from the base branch that leaves the PR's diff as he approved it
+ * (hooks/merge-gate-approval.mjs, ctx.carried); his "changes requested" puts the
  * PR back on the agent, so it leaves the list. A draft that would wait is listed as `draft`, so it
  * is listed like any other (the board opens every PR as a draft): his approval on GitHub counts on a draft too; if its
  * board task still reads "working" the row says so.
  */
 import { createHash } from 'node:crypto'
+import { approvalCarries } from '../../hooks/merge-gate-approval.mjs'
 
 // ---------- CODEOWNERS ----------
 
@@ -174,8 +177,8 @@ const csv = (v) => String(v ?? '').split(',').map((s) => s.trim().toLowerCase())
 /** A short hash of what the owner would be approving: a skip holds until the head or the reasons change. */
 const prHash = (pr, why) => createHash('sha256').update(`${pr.headRefOid}\n${why.join('|')}`).digest('hex').slice(0, 12)
 
-/** The owner's latest decisive review of a PR: { state, atHead } or null. */
-function decisive(pr, { owner, skip }) {
+/** The owner's latest decisive review of a PR: { state, commit, atHead } or null. */
+export function decisive(pr, { owner, skip }) {
   const mine = (pr.reviews ?? [])
     .filter((r) => ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state))
     .filter((r) => {
@@ -184,12 +187,13 @@ function decisive(pr, { owner, skip }) {
     })
     .sort((a, b) => String(a.submittedAt).localeCompare(String(b.submittedAt)))
   const last = mine.at(-1)
-  return last ? { state: last.state, atHead: last.commit?.oid === pr.headRefOid } : null
+  return last ? { state: last.state, commit: last.commit?.oid ?? '', atHead: last.commit?.oid === pr.headRefOid } : null
 }
 
 /**
  * Judge one PR. ctx: { owner, agents: [logins], codeowners: rules, deps: [names new to the repo], repoNeeds: bool,
- * task: the board's row for it or null }. Answers null when it does not wait for the owner, else the item.
+ * task: the board's row for it or null, carried: his approval at an earlier commit holds at the head }. Answers null
+ * when it does not wait for the owner, else the item.
  */
 export function judge(pr, repo, ctx) {
   const skip = new Set([...(ctx.agents ?? []), String(pr.author?.login ?? '')].map((s) => s.toLowerCase()))
@@ -212,8 +216,8 @@ export function judge(pr, repo, ctx) {
   if (own === 'red') gate.push("new dependency (the repo's check is not green)")
   else if (own === null && (ctx.deps ?? []).length) gate.push(`new dependency: ${ctx.deps.slice(0, 3).join(', ')}${ctx.deps.length > 3 ? ` (+${ctx.deps.length - 3})` : ''}`)
   if (ctx.repoNeeds) gate.push('repo needs your review')
-  // His yes at the head commit lifts the gate; a push after it puts the PR back.
-  if (verdict?.state !== 'APPROVED' || !verdict.atHead) why.push(...gate)
+  // His yes at the head commit lifts the gate; a push after it puts the PR back, unless it only merged the base in.
+  if (verdict?.state !== 'APPROVED' || !(verdict.atHead || ctx.carried)) why.push(...gate)
   if (!why.length) return null
 
   const ci = ciState(pr.statusCheckRollup)
@@ -303,7 +307,18 @@ export async function collectPrs({ gh, repos, remote, rows = [], readReport = ()
             const [head, base] = await Promise.all([raw(slug, path, pr.headRefOid), raw(slug, path, pr.baseRefName)])
             if (head != null) deps.push(...newRuntimeDeps(base, head))
           }
+          // His approval at an earlier commit: does it carry over the base-branch merges since (the board's)?
+          const skip = new Set([...known, String(pr.author?.login ?? '')].map((s) => s.toLowerCase()))
+          const verdict = decisive(pr, { owner, skip })
+          let carried = false
+          if (verdict?.state === 'APPROVED' && !verdict.atHead && verdict.commit && pr.baseRefName) {
+            try {
+              const api = (path) => json(['api', path])
+              carried = (await approvalCarries({ api, repo: slug, base: pr.baseRefName, approved: verdict.commit, head: pr.headRefOid })).carried
+            } catch {}
+          }
           const item = judge(pr, r, {
+            carried,
             owner,
             agents: known,
             codeowners: await codeowners(),

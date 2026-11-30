@@ -145,6 +145,7 @@ describe('which PRs wait for the owner', () => {
     const gated = { files: [{ path: 'apps/care/a.ts' }] }
     assert.equal(why(pr({ ...gated, reviews: [review('APPROVED', HEAD)] })), undefined)
     assert.match(why(pr({ ...gated, reviews: [review('APPROVED', 'b'.repeat(40))] }))[0], /gate path/, 'approved an older commit')
+    assert.equal(why(pr({ ...gated, reviews: [review('APPROVED', 'b'.repeat(40))] }), ctx({ carried: true })), undefined, 'an older approval that carries to the head')
     assert.match(why(pr({ ...gated, reviews: [review('APPROVED', HEAD), review('CHANGES_REQUESTED', HEAD, '2026-11-17T11:00:00Z')] })) ?? 'gone', /gone/)
     assert.match(why(pr({ ...gated, reviews: [review('CHANGES_REQUESTED', HEAD), review('APPROVED', HEAD, '2026-11-17T12:00:00Z')] }))?.[0] ?? 'gone', /gone/)
   })
@@ -236,6 +237,36 @@ describe('collecting across repos', () => {
     assert.match(ok.items[0].why.join(), /gate path: apps\/care\/late\.ts/, 'a gate path past the 100th file')
     const cut = await collectPrs({ ...base, repos: [base.repos[0]], gh: make(false) })
     assert.deepEqual(cut.errors, ['web#7: only the first 100 files were read'])
+  })
+
+  it('his approval at an older commit holds when only main was merged in since, and only then', async () => {
+    const OLD = 'b'.repeat(40)
+    const approved = pr({ files: [{ path: 'apps/care/a.ts' }], reviews: [{ author: { login: 'robin' }, state: 'APPROVED', commit: { oid: OLD }, submittedAt: '2026-11-30T10:00:00Z' }] })
+    const patch = '@@ -1,3 +1,3 @@\n a\n-b\n+c'
+    const file = (p) => [{ filename: 'apps/care/a.ts', status: 'modified', patch: p }]
+    // compare OLD...HEAD, main...OLD, main...HEAD (hooks/merge-gate-approval.mjs); the head brings one merge of main.
+    const make = ({ headPatch = patch, parents = 2, fail = false } = {}) => {
+      const calls = []
+      const gh = async (args) => {
+        calls.push(args.join(' '))
+        if (args[0] === 'pr') return JSON.stringify([approved])
+        if (args.at(-1).includes('CODEOWNERS')) return '/apps/care/ @robin\n'
+        const m = args[0] === 'api' && args[1].match(/compare\/(\w+)\.\.\.(\w+)$/)
+        if (!m) throw new Error('none')
+        if (fail) throw new Error('HTTP 502')
+        if (m[1] === OLD) return JSON.stringify({ status: 'ahead' })
+        if (m[2] === OLD) return JSON.stringify({ merge_base_commit: { sha: 'm1' }, total_commits: 1, commits: [{ sha: OLD, parents: [{}] }], files: file(patch) })
+        return JSON.stringify({ merge_base_commit: { sha: 'm1' }, total_commits: 2, commits: [{ sha: OLD, parents: [{}] }, { sha: HEAD, parents: Array(parents).fill({}) }], files: file(headPatch) })
+      }
+      return { gh, calls }
+    }
+    const one = { ...base, repos: [base.repos[0]], env: { AGENT_KIT_REVIEW_OWNER: 'robin' } }
+    const kept = make()
+    assert.deepEqual((await collectPrs({ ...one, gh: kept.gh })).items, [], 'a clean merge of main: still approved')
+    assert.ok(kept.calls.some((c) => c.includes(`repos/acme/web/compare/main...${HEAD}`)))
+    assert.match((await collectPrs({ ...one, gh: make({ parents: 1 }).gh })).items[0].why.join(), /gate path/, 'a new commit of its own')
+    assert.match((await collectPrs({ ...one, gh: make({ headPatch: '@@ -1,3 +1,3 @@\n a\n-b\n+evil' }).gh })).items[0].why.join(), /gate path/, 'a merge that changed the PR diff')
+    assert.match((await collectPrs({ ...one, gh: make({ fail: true }).gh })).items[0].why.join(), /gate path/, 'GitHub cannot tell: it waits')
   })
 
   it('AGENT_KIT_REVIEW_REPOS puts every PR of a repo on the list', async () => {

@@ -475,7 +475,8 @@ board opens every PR as a draft; GitHub takes his approval on a draft all the sa
 "approve on GitHub" like any other. From the pane, as him:
 
 - `a` approves the PR, after one confirm line: `Approve <owner>/<repo>#<n> "<title>" at <head sha> on GitHub
-  as <login>? y / n`. The approve is pinned to that commit (`commit_id`), so a push after it is not approved.
+  as <login>? y / n`. The approve is pinned to that commit (`commit_id`), so a push after it is not approved;
+  a merge of the base branch that leaves the PR's diff as approved keeps it ([`docs/merge-gate.md`](docs/merge-gate.md)).
 - `c` opens a one-line field and posts it as a review comment; `b` the same as "request changes".
 - The footer says what GitHub answered (`Approved app#88 on GitHub as <login>.`, or why not), and the PRs are
   read again, so an approved row leaves the list.
@@ -534,7 +535,10 @@ only the board's), whose latest word is not "changes requested", and one of thes
 - **repo needs your review**: the repo is in `AGENT_KIT_REVIEW_REPOS` (comma list of names or
   `owner/name`): every PR there needs him.
 
-His approval **at the PR's head commit** lifts the gate reasons; a push after it puts the PR back. A PR
+His approval **at the PR's head commit** lifts the gate reasons; a push after it puts the PR back. An approval
+at an earlier commit counts too when every commit since is a merge from the base branch and the PR's own diff
+is unchanged (the board re-merges main into PRs that wait; [`docs/merge-gate.md`](docs/merge-gate.md),
+`hooks/merge-gate-approval.mjs`). A PR
 that merges on green CI and the board review alone never shows up.
 
 **What each row shows.** The full PR URL (never shortened: its own line, broken hard only when the pane is

@@ -9,6 +9,9 @@
 #   3. a first public launch: a new wrangler.jsonc, or a new custom_domain
 # Those are blocked outright: file `pnpm linear ask approval …` and the owner
 # merges them. Everything else merges only with every check green.
+# A repo whose PRs wait for the owner's GitHub approval checks it with
+# hooks/merge-gate-approval.mjs: at the head, or at an earlier commit when only
+# merges of the base branch followed and the PR's diff is unchanged (docs/merge-gate.md).
 #
 # Also blocks a review that could go out in the owner's name (gh pr review, gh api …/reviews, GraphQL review
 # mutations, curl/wget to a review endpoint, gh auth token, gh auth switch, agent-kit review pane): his way is a
