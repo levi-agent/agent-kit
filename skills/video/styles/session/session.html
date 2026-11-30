@@ -132,7 +132,15 @@ for (const [k, v] of Object.entries(session.tokens ?? {})) root.style.setPropert
 // card.html: a <template data-shape="wide"> and one "reel", whose [data-row] children are shown one
 // at a time, and any <style> it brings
 const cardDoc = new DOMParser().parseFromString(await (await fetch(at('card.html'))).text(), 'text/html')
-cardDoc.querySelectorAll('style').forEach((s) => document.head.append(s.cloneNode(true)))
+// A style may @import a sheet (the brand's tokens, a shared card sheet): the rows are measured
+// below, so the page waits until every import has loaded, and a missing one stops it.
+await Promise.all([...cardDoc.querySelectorAll('style')].map((s) => new Promise((loaded, failed) => {
+  const style = s.cloneNode(true)
+  style.addEventListener('load', loaded)
+  style.addEventListener('error', () => failed(new Error('session.html: a stylesheet card.html imports did not load')))
+  document.head.append(style)
+  if (!style.textContent.includes('@import')) loaded()
+})))
 const shape = REEL ? 'reel' : 'wide'
 const template = cardDoc.querySelector(`template[data-shape="${shape}"]`)
 if (!template) throw new Error(`session.html: card.html has no <template data-shape="${shape}">`)
