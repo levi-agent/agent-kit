@@ -375,3 +375,34 @@ test('a folder without proposal.md is not a change', () => {
     cleanup()
   }
 })
+
+test('a change with a brief.md: the decision memo first, the change below a hard stop for the agents', () => {
+  const brief = '# Spec: a singing bowl ends a session\n\n## Ask\nApprove it.\n\n---\n\n## Decided for you (veto any)\n- one bowl\n'
+  const { dir, cleanup } = changeFixture({ 'proposal.md': `${SCORE}\n## Why\nx\n`, 'tasks.md': '- [ ] 1.1 x\n', 'brief.md': brief })
+  try {
+    const { markdown, brief: got } = changeDocument(dir)
+    assert.equal(got, brief.trim())
+    assert.ok(markdown.startsWith('# Spec: a singing bowl ends a session\n\n## Ask'))
+    assert.ok(markdown.indexOf('## Detail for the agents') > markdown.indexOf('## Decided for you'))
+    assert.match(markdown, /\n---\n\n## Detail for the agents\n/)
+    assert.match(markdown, /### Proposal/)
+  } finally {
+    cleanup()
+  }
+})
+
+test('agent-kit plan-review refuses a change without a brief.md, or with one that fails the check', () => {
+  const kit = new URL('../bin/agent-kit.mjs', import.meta.url).pathname
+  const { dir, cleanup } = changeFixture({ 'proposal.md': `${SCORE}\n## Why\nx\n` })
+  try {
+    const none = spawnSync(process.execPath, [kit, 'plan-review', dir], { encoding: 'utf8' })
+    assert.equal(none.status, 2)
+    assert.match(none.stderr, /has no brief\.md/)
+    fs.writeFileSync(path.join(dir, 'brief.md'), '# Spec: x\n\n## Ask\nApprove.\n')
+    const bad = spawnSync(process.execPath, [kit, 'plan-review', dir], { encoding: 'utf8' })
+    assert.equal(bad.status, 2)
+    assert.match(bad.stderr, /is not ready for the owner:\n {2}missing {2}no "## What it earns" section/)
+  } finally {
+    cleanup()
+  }
+})

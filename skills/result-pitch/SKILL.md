@@ -1,7 +1,7 @@
 ---
 name: result-pitch
 description: >-
-  Ask the owner to ship finished work without reading code: a pitch (user benefit, why add it, complexity and why it is worth it, risk and undo, a recommendation) with a video and desktop and phone screenshots of the real app, uploaded and linked, and the distribution drafts. Use when specced or user-visible work is built, before the agent ends its turn, for 'result pitch', 'ask to ship', '/result-pitch'.
+  Ask the owner to ship finished work without reading code: a pitch as a decision memo (ship, hold or cut first; what it earns; cost, risk and undo; under 300 words above a hard stop) with a video and desktop and phone screenshots of the real app, uploaded and linked, and the distribution drafts. Use when specced or user-visible work is built, before the agent ends its turn, for 'result pitch', 'ask to ship', '/result-pitch'.
 ---
 
 # Result pitch
@@ -87,19 +87,26 @@ the pitch's **Distribution** section; a product that is not live gets one line s
 
 ## 5. Write the pitch
 
-Into the task's closing note, in the form of `rules/result-review.md` §2. What each section needs:
+Into the task's closing note, as a decision memo (`rules/decision-memo.md`; the template is
+`templates/result-pitch.md`). The summary above the line `---` is what the owner reads, at most 300 words:
 
 | Section | It answers | Not this |
 |---|---|---|
-| What the user gets | What can a user do now that they could not, in their words | the list of files or components |
-| Why we should add it | The problem it ends, the number it should move, why now | "it was in the spec" |
-| Complexity | What it adds (screens, concepts, tables, dependencies, code to keep) and why that is worth it; or what was cut | "low complexity" with no reason |
-| See it | The video and the screenshots of its platform, each a whole URL with a label (the review list adds the PR) | a screenshot of code |
-| Risk and undo | What could break, for whom, how likely; how to undo (revert, a flag, a migration back) | "no risk" |
-| Distribution | The reuse and its drafts, or "Not live yet: no post." | a post as the owner |
-| Recommendation | Ship it, hold it, or ship with a cut, and the one-line reason | a question back to him |
+| Ask | Ship it, hold it, or ship with a cut, and the one-line reason, first | a question back to him |
+| What it earns | What a customer can do now, in their words; the number it should move for the company | the list of files or components |
+| Decide | What is still his: a one-way door the build ran into, with your recommendation; else "Nothing to decide beyond the ship." | a two-way door you can take yourself |
+| Cost and risk | Built as approved, or the difference that matters; what it adds that we keep; what could break, for whom; how to undo it (revert, a flag, a migration back) | "no risk", "low complexity" with no reason |
+| If you say nothing | It waits: nothing merges, nothing is posted | |
 
-Lead each section with its strongest fact. Under 400 words before the drafts. Run the `unslop` skill
+Below the stop:
+
+| Section | It holds |
+|---|---|
+| Decided for you | The choices made during the build, one line each with the undo, so he can veto |
+| See it | The video and the screenshots of its platform, each a whole URL with a label (the review list adds the PR) |
+| Distribution | The reuse and its drafts, or "Not live yet: no post." Never a post as the owner |
+
+Lead each section with its strongest fact. No code, paths or commands above the decisions. Run the `unslop` skill
 on the whole pitch (no em dashes; the drafts too), then:
 
 ```bash

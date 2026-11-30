@@ -28,7 +28,7 @@
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { confirmLine } from './pr-review.mjs'
-import { check, section } from './review-check.mjs'
+import { check, section, summaryOf } from './review-check.mjs'
 import { MARKS, markOf } from './review-marks.mjs'
 
 /** A Claude Artifact link, matched whole: https://claude.ai/artifact/<id> (or /code/artifact/<id>). */
@@ -551,6 +551,8 @@ export function collect({ board, data, readFile, mtime, exists = () => false, li
     const archive = open ? join(it.worktree, 'openspec', 'changes', 'archive') : ''
     const archived = open && !exists(open) ? list(archive).filter((n) => n === change || n.endsWith(`-${change}`)).sort().pop() : ''
     it.change = change ? (archived ? join(archive, archived) : open || `openspec/changes/${change}`) : ''
+    // The decision memo's summary (rules/decision-memo.md), shown first on the detail and in Plannotator.
+    it.summary = ['spec', 'result', 'design'].includes(it.kind) ? memoSummary(it.brief) : ''
     // What the brief or the pitch still lacks (review-check.mjs), shown on the detail.
     it.findings = it.kind === 'spec' || it.kind === 'result' ? check(it.kind, it.brief, { unarchived: it.kind === 'result' && Boolean(open) && exists(open) }) : []
     if (it.kind === 'result' && !it.links.some((l) => l.type === 'pr'))
@@ -780,16 +782,45 @@ export function ceoWorkspace(workspaces = [], repo, { env = {}, fallback = null 
 }
 
 /**
- * The one document the owner reads in Plannotator: what it is, every link whole and typed, where the
- * OpenSpec change is, then the brief or the pitch as the agent wrote it.
+ * A decision memo's summary for the pane and Plannotator: the text above its hard stop without the title and the
+ * Product, Platform and Change lines. Empty when the brief has no hard stop (an older brief): then nothing is
+ * shown as a summary and the check says what is missing.
+ */
+export function memoSummary(brief = '') {
+  const s = summaryOf(brief)
+  if (!s.stopped) return ''
+  return s.text
+    .split('\n')
+    .filter((l) => !/^#\s/.test(l) && !/^\s*[-*]?\s*\**(?:product|platform|change)\**\s*:/i.test(l))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+/** A decision memo below its hard stop (the decisions taken for him, the links), trimmed; the whole text when it has none. */
+export function belowStop(brief = '') {
+  const lines = String(brief).split('\n')
+  const at = lines.findIndex((l) => /^[ \t]*-{3,}[ \t]*$/.test(l))
+  return (at === -1 ? lines : lines.slice(at + 1)).join('\n').trim()
+}
+
+/**
+ * The one document the owner reads in Plannotator: the decision memo's summary first (rules/decision-memo.md),
+ * a hard stop, then what it is, every link whole and typed, where the OpenSpec change is, and the rest of the
+ * brief or the pitch as the agent wrote it.
  */
 export function briefDoc(it) {
   const what = { spec: 'Spec', design: 'Design', result: 'Result', plan: 'Plan', stuck: 'Plan' }[it.kind] ?? 'Review'
   const links = (it.links ?? []).map((l) => `- ${linkName(l)}: ${l.url}`).join('\n')
-  const head = [`# ${what} for review: ${it.line || it.title}`, '', `${it.key} · ${it.product && it.product !== it.repo ? `${it.product} (${it.repo})` : it.repo}`]
+  const title = `# ${what} for review: ${it.line || it.title}`
+  const where = `${it.key} · ${it.product && it.product !== it.repo ? `${it.product} (${it.repo})` : it.repo}`
+  const summary = it.summary ?? memoSummary(it.brief)
+  const head = summary ? [title, '', summary, '', '---', '', where] : [title, '', where]
   if (it.change) head.push('', `OpenSpec change: ${it.change}`)
   if (links) head.push('', 'Links:', '', links)
-  return `${head.join('\n')}\n\n---\n\n${String(it.brief ?? '').trim()}\n`
+  // With a summary on top, the brief below starts after its own hard stop: nothing is read twice.
+  const rest = summary ? belowStop(it.brief) : String(it.brief ?? '').trim()
+  return `${head.join('\n')}\n\n---\n\n${rest}\n`
 }
 
 /**
@@ -1040,6 +1071,16 @@ function detailBlocks(it, state, W, now) {
   else if (it.specEnded) for (const l of wrap(`Its agent ended its turn instead of stopping, so the board opened a PR for the spec alone. a tells it to build (nothing merges), b sends the spec back.`, W - 1)) head.push({ t: ` ${l}`, s: 'warn' })
   else if (it.boardSays) for (const l of wrap(`The board marked it an error (${it.boardSays}), but its last report stands: approve or send back as usual.`, W - 1)) head.push({ t: ` ${l}`, s: 'warn' })
   blocks.push(head)
+  // The decision memo's summary first: the ask, the decisions, cost and risk, what happens on silence.
+  if (it.summary) {
+    const sum = [{ t: ' Summary', s: 'head' }]
+    for (const line of it.summary.split('\n')) {
+      const h = /^##\s+(.*)$/.exec(line)
+      if (h) sum.push({ t: cut(` ${h[1]}`, W), s: 'dim' })
+      else if (line.trim()) for (const l of wrap(line.replace(/\*\*/g, ''), W - 1)) sum.push({ t: ` ${l}`, s: '' })
+    }
+    blocks.push(sum)
+  }
   const links = it.links ?? []
   if (links.length) {
     blocks.push([{ t: ' Links', s: 'head' }])
@@ -1069,12 +1110,13 @@ function detailBlocks(it, state, W, now) {
     block.atomic = true
     blocks.push(block)
   }
-  // The brief, with every link in it on lines of its own, whole, as in Links above.
-  let text = [{ t: ' Brief', s: 'head' }]
+  // The brief, with every link in it on lines of its own, whole, as in Links above; under a summary, only what
+  // is below its hard stop.
+  let text = [{ t: it.summary ? ' Below the summary' : ' Brief', s: 'head' }]
   const words = (part) => {
     for (const l of wrap(part, W - 1)) text.push({ t: ` ${l}`, s: '' })
   }
-  for (const line of String(it.brief || '(no brief)').split('\n')) {
+  for (const line of String((it.summary ? belowStop(it.brief) : it.brief) || '(no brief)').split('\n')) {
     // split() with a capturing group keeps the links: text, link, text, link, …, text.
     const parts = line.split(new RegExp(`(${URL_RE.source})`))
     if (parts.length === 1) {

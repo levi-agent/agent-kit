@@ -1,0 +1,21 @@
+# The kit's OpenSpec project config (agent-kit rules/decision-memo.md). Copy it to openspec/config.yaml once per
+# repo; `openspec instructions <artifact>` then adds these rules to OpenSpec's own guidance.
+schema: spec-driven
+
+context: |
+  The owner is owner, CEO and CTO in one person and reads on a phone between other work. He never opens this
+  change: he decides on the brief (vendor/agent-kit/templates/spec-brief.md), a decision memo of at most 300
+  words above a hard stop. These files are the agents' working document.
+
+rules:
+  proposal:
+    - Open with the value-score skill's five lines.
+    - Write for the agents who build it; the owner's ask, decisions and costs go in the brief, not here.
+  design:
+    - Mark every decision as a one-way door (data, money, security, a public promise or API, a new service or
+      runtime dependency) or a two-way door (reversible inside the guardrails).
+    - "A one-way door is the owner's: it goes in the brief's Decide section with options and a recommendation."
+    - "A two-way door is the agent's: decide it here and list it in one line under the brief's Decided for you."
+    - Name the option left out for each decision, and why.
+  tasks:
+    - Each task names how it is checked.

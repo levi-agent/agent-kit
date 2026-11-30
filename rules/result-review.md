@@ -49,7 +49,12 @@ When the work is built and the repo's checks pass on the branch:
 4. **Distribution reuse**, when the change is in a live product (the `distribution-reuse` skill): name
    the reuse (an X post on the product's brand account, a clip, a changelog entry, a launch asset) and
    have the drafts ready in the pitch. Not live yet: one line saying so.
-5. **The pitch**, in the task's closing note, written to convince a reader who will not open the code:
+5. **The pitch**, in the task's closing note, written to convince a reader who will not open the code. It is
+   a **decision memo** ([`decision-memo.md`](decision-memo.md)), the same discipline as the spec brief: at
+   most 300 words above a hard stop, the ask first (ship, hold or ship with a cut), then what it earns, what
+   is left to decide, cost and risk with the undo and whether it was built as approved, and what happens if he
+   says nothing; below the stop, the choices made during the build, one line each, the media and the
+   distribution drafts. The template is [`templates/result-pitch.md`](../templates/result-pitch.md):
 
    ```markdown
    # Result: <what the user gets, in a line>
@@ -60,29 +65,24 @@ When the work is built and the repo's checks pass on the branch:
 
    Change: openspec/changes/<name>        (when it had a spec)
 
-   ## What the user gets
-   <the benefit, in two or three sentences, from the user's side>
+   ## Ask
+   Ship it: <one reason>.                 (or: Hold, <why>; or: Ship with <cut>, <why>)
 
-   ## Why we should add it
-   <the reason it is worth shipping now: the problem it ends, the number it should move>
+   ## What it earns
+   ## Decide                              ("Nothing to decide beyond the ship." when nothing is)
+   ## Cost and risk                       (built as approved; what it adds; the worst case; how to undo it)
+   ## If you say nothing
 
-   ## Complexity
-   <what it adds (screens, concepts, tables, dependencies, code to keep) and why that is worth it>
-   <or what was cut to keep it small>
+   ---
 
+   ## Decided for you (veto any)
    ## See it
    - Video, <the flow>: https://<media>/<file>.mp4
    - Screenshot, desktop, <screen>: https://<media>/<file>.png
    - Screenshot, phone, <screen>: https://<media>/<file>.png
 
-   ## Risk and undo
-   <what could go wrong, for whom, and how to undo it (revert the PR, a flag, a migration back)>
-
    ## Distribution
    <the reuse and its drafts, or "Not live yet: no post.">
-
-   ## Recommendation
-   Ship it. <one line why>   (or: Hold, <why>; or: Ship with <cut>)
    ```
 
    - Every link is the whole URL, one per line, the label before it. No PR link: there is none yet, and

@@ -51,6 +51,10 @@ The agent of a flagged task designs first and changes nothing in the repo yet.
    Build: <the screens and parts that will change, in order, and how it will be checked>
    ```
 
+   - At most 300 words, in the discipline of [`decision-memo.md`](decision-memo.md): when he has more to
+     decide than the variant (a stack, a public test, a cost), the Open line becomes a `## Decide` list,
+     each with a recommendation and a one-way or two-way door, and what you decided yourself goes in one line
+     each under `## Decided for you (veto any)`. A design that will be built gets a spec brief instead.
    - One link per line, the label before it.
    - **Every link is the whole URL** (`https://claude.ai/artifact/<id>`), never shortened. The pane
      shows it as it is, to be clicked or copied.

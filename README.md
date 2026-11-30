@@ -263,6 +263,14 @@ CLI only) that lists everything waiting for him, across repos, newest first.
    with a pitch, a video and desktop and phone screenshots of the real app, and the drafts for the
    product's brand accounts. His approve is the board's merge; the drafts post as the brand after it.
 
+What reaches him at both points is a **decision memo**, not a spec ([`rules/decision-memo.md`](rules/decision-memo.md)):
+at most 300 words above a hard stop with the ask, what it earns, the decisions he must make (each with a
+recommendation and a one-way or two-way door), cost and risk, and what happens if he says nothing; below it, the
+decisions the agent took for him, one line each. The detail of a row shows that summary first, above the links,
+and Plannotator opens with it. The templates are `templates/spec-brief.md` and `templates/result-pitch.md`;
+`agent-kit review check` fails a memo over the limit, without a recommendation, or with technical detail above
+the decisions.
+
 Screen work without a spec still gets its design approved first ([`rules/design-review.md`](rules/design-review.md)),
 and PRs that need his approval on GitHub (a CODEOWNERS path, a new runtime dependency) show in the same
 list: approve them there with a key, comment, or ask for changes (GitHub rows below).
@@ -331,10 +339,10 @@ the PR, else the checkout's remote), then every link in the brief (artifacts, vi
 board's report page and the PR. A row with none is a bug: the header says `No link: <key>` and the
 detail says so too (`agent-kit review list` prints it on stderr, `--json` has a `nolink` finding).
 
-**The detail** shows every link whole, typed (Brief, Artifact, Video, Screenshot, Report, PR, Link), the brief's file,
+**The detail** shows the decision memo's summary first (the text above its hard stop), then every link whole, typed (Brief, Artifact, Video, Screenshot, Report, PR, Link), the brief's file,
 the OpenSpec change's folder in the task's worktree, and what the brief or pitch still lacks
 (`Not complete: no phone screenshot; …`, the same check as `agent-kit review check`). A result whose PR
-also waits on GitHub says so on both rows.
+also waits on GitHub says so on both rows. Below the links comes the rest of the memo, from its hard stop on.
 
 **Keys.**
 - `⏎` copies the row's link (its `[1]`; a GitHub row's PR URL) to the clipboard and says `Copied <url>`
@@ -565,9 +573,10 @@ node vendor/agent-kit/bin/agent-kit.mjs plan-review openspec/changes/<name> --de
 ```
 
 - **What it reviews.** A Markdown file (its frontmatter `name:` is the tab's title), or an OpenSpec change
-  folder: `proposal.md`, each `specs/**/spec.md`, `design.md` and `tasks.md`, in that order, each under
-  a heading of its own with its headings one level down, as one document titled with the change id. A
-  change whose `proposal.md` does not open with the `value-score` lines is refused (exit 2).
+  folder: its `brief.md` (the decision memo) first, then below a hard stop `proposal.md`, each
+  `specs/**/spec.md`, `design.md` and `tasks.md`, in that order, each under a heading of its own. A change
+  without a `brief.md`, with one that fails `agent-kit review check --kind spec`, or whose `proposal.md` does
+  not open with the `value-score` lines is refused (exit 2).
 - **What it does.** Installs the pinned Plannotator when it is missing, opens a gated review on the
   tailnet, prints its address (`https://<machine>.<tailnet>.ts.net:<port>`) and waits for the decision,
   which can take hours. Tell the owner the address.
@@ -636,6 +645,10 @@ matches the work.
 
 - [`rules/mobile-apps.md`](rules/mobile-apps.md): analytics consent (not ATT),
   the review prompt, onboarding.
+- [`rules/decision-memo.md`](rules/decision-memo.md): what the owner reads at the spec and the result: a
+  decision memo (the ask, his decisions with a recommendation and a door each, cost and risk, under 300 words),
+  which decisions are his (one-way doors) and which the agent takes, the guardrails that let him skip the
+  detail and the gaps where none exists yet.
 - [`rules/spec-review.md`](rules/spec-review.md): a feature, a bigger improvement or a bigger bugfix
   gets an OpenSpec change the owner approves before any code, unasked (which work, the stage, the brief,
   the archive, the OpenSpec pin).

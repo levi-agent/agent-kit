@@ -385,46 +385,64 @@ describe('agent-kit review with a spec and a result (the CLI against a fake boar
 })
 
 describe('the brief and pitch check (agent-kit review check)', async () => {
-  const { check, passes, section } = await import('../src/lib/review-check.mjs')
+  const { check, passes, section, summaryOf, wordCount } = await import('../src/lib/review-check.mjs')
+  const { memoSummary } = await import('../src/lib/review.mjs')
   const goodSpec = `# Spec: a singing bowl ends a session
 
 Product: tinybreath
+
 Change: openspec/changes/singing-bowl
 
-## Why
-People stop the timer by hand and lose the calm.
+## Ask
+Approve the singing bowl that ends a session, with one decision.
 
-## What the user gets
-They end a session with one tap on a bowl.
+## What it earns
+- Customer: one tap on a bowl ends the session, calm instead of a hard stop.
+- Company: the end of a session is where people quit; this should lift day 7 return.
 
-## Scenarios
-- WHEN the timer ends THEN the bowl rings once
-- WHEN sound is off THEN the bowl glows instead
+## Decide
+1. **One bowl sound or three to pick from?** Recommended: one, because a choice is a screen we keep. Or: three (one more screen). Two-way door: a second sound is a later PR.
 
-## Design
+## Cost and risk
+- Cost: 1 agent day, 1 PR, $0 a month, 2 of your minutes.
+- Risk: the sound plays twice on old phones. Undo: revert the PR.
+
+## If you say nothing
+Nothing is built; the task waits.
+
+---
+
+## Decided for you (veto any)
+- The bowl glows when sound is off (two-way: a setting later).
+
+## See it
 - Design A, one bowl: ${ART}
-
-## Tasks
-1. The bowl component, checked by a test. One PR.
-
-## Complexity
-One sound file and one component; worth it because the end of a session is the moment people quit.
-
-## Open
-Nothing open.
 `
   const goodPitch = `# Result: a singing bowl ends a session
 
 Product: tinybreath
 
-## What the user gets
-One tap on the bowl ends the session.
+## Ask
+Ship it: small, tested, and it ends the quit moment.
 
-## Why we should add it
-People quit at the end of a session; this makes the end calm.
+## What it earns
+- Customer: one tap on the bowl ends the session.
+- Company: people quit at the end of a session; this makes the end calm.
 
-## Complexity
-One component and one sound file, worth it for the moment people quit.
+## Decide
+Nothing to decide beyond the ship.
+
+## Cost and risk
+- Built as approved: yes. Adds one component and 1 sound file.
+- Risk: the sound could play twice on old phones. Undo: revert the PR.
+
+## If you say nothing
+It waits: nothing merges and nothing is posted.
+
+---
+
+## Decided for you (veto any)
+- The bowl rings once, not twice (two-way: one line to change).
 
 ## See it
 - Video, the changed flow: ${VIDEO}
@@ -432,63 +450,154 @@ One component and one sound file, worth it for the moment people quit.
 - Screenshot, phone: ${PHONE}
 - Pull request: ${PR}
 
-## Risk and undo
-The sound could play twice on old phones. Revert the PR.
-
 ## Distribution
 X post on the brand account, draft below.
-
-## Recommendation
-Ship it: small, tested, and it ends the quit moment.
 `
   it('passes a complete spec brief and a complete pitch', () => {
     assert.deepEqual(check('spec', goodSpec), [])
     assert.deepEqual(check('result', goodPitch), [])
-    assert.equal(section(goodPitch, 'Risk and undo'), 'The sound could play twice on old phones. Revert the PR.')
+    assert.equal(section(goodPitch, 'Cost and risk'), '- Built as approved: yes. Adds one component and 1 sound file.\n- Risk: the sound could play twice on old phones. Undo: revert the PR.')
+    assert.equal(section(goodSpec, 'Decide').startsWith('1. **One bowl'), true, 'Decide is not Decided for you')
   })
 
   it('names each gap in a spec brief', () => {
-    const bad = goodSpec.replace(/## Scenarios[\s\S]*?## Design/, '## Scenarios\n- the bowl rings\n\n## Design').replace(`- Design A, one bowl: ${ART}`, '- later').replace('Change: openspec/changes/singing-bowl\n', '').replace(/## Open[\s\S]*$/, '')
+    const bad = goodSpec.replace(`- Design A, one bowl: ${ART}`, '- later').replace('Change: openspec/changes/singing-bowl\n', '').replace(/## If you say nothing[\s\S]*?---\n/, '---\n')
     const what = check('spec', bad).map((f) => f.what)
-    assert.ok(what.includes('no "## Open" section'), what.join('; '))
-    assert.ok(what.includes('the scenarios have no WHEN … THEN'))
+    assert.ok(what.includes('no "## If you say nothing" section'), what.join('; '))
     assert.ok(what.some((w) => w.startsWith('no design artifact link')))
-    assert.ok(what.some((w) => w.startsWith('no `Change: openspec/changes/<name>`')))
+    assert.ok(what.some((w) => w.startsWith('no \`Change: openspec/changes/<name>\`')))
     assert.ok(!passes(check('spec', bad)))
     assert.deepEqual(check('spec', goodSpec.replace(`- Design A, one bowl: ${ART}`, 'No screen changes.')).filter((f) => f.level === 'error'), [], 'a spec without screens says so')
   })
 
-  it('names each gap in a pitch: media, undo, recommendation, placeholders; an em dash is a note', () => {
-    const bad = goodPitch.replace(`- Screenshot, phone: ${PHONE}\n`, '').replace(`- Video, the changed flow: ${VIDEO}\n`, '').replace('Revert the PR.', 'Low.').replace('Ship it: small', 'Up to you: small').replace('One tap', 'One tap — <what the user gets>')
+  it('a decision memo: a recommendation and a door for every decision, a hard stop, a word limit', () => {
+    const errs = (text, kind = 'spec') => check(kind, text).filter((f) => f.level === 'error').map((f) => f.what)
+    assert.ok(errs(goodSpec.replace('Recommended: one, because', 'One, because')).includes('decision 1 has no recommendation ("Recommended: …")'))
+    assert.ok(errs(goodSpec.replace(' Two-way door: a second sound is a later PR.', '')).includes('decision 1 does not say one-way or two-way door'))
+    assert.ok(check('spec', goodSpec.replace(' Or: three (one more screen).', '')).some((f) => f.level === 'warn' && f.what === 'decision 1 names no option left out'))
+    assert.ok(errs(goodSpec.replace('\n---\n', '\n')).some((w) => w.startsWith('no hard stop')))
+    const long = goodSpec.replace('Nothing is built; the task waits.', 'Nothing is built. '.repeat(80))
+    assert.ok(errs(long).some((w) => /^the summary above the hard stop is \d+ words; at most 300/.test(w)))
+    assert.ok(errs(goodSpec.replace('with one decision.', 'with one decision, '.repeat(10))).some((w) => w.startsWith('the ask is')))
+    assert.ok(errs(goodSpec.replace('## Decide\n1.', '## Decide\nWe could.\n1.').replace(/1\. \*\*One[^\n]*\n/, '')).some((w) => w.startsWith('Decide has no numbered decision')))
+    assert.ok(errs(goodSpec.replace('Cost: 1 agent day, 1 PR, $0 a month, 2 of your minutes.', 'Cost: small.')).includes('Cost and risk names no number (agent days, money a month, your minutes)'))
+    // Nothing to decide is a valid Decide.
+    assert.ok(passes(check('spec', goodSpec.replace(/## Decide\n[^\n]*\n/, '## Decide\nNothing to decide: the ask is the decision.\n'))))
+  })
+
+  it('a technical detail above the decisions fails; in the rest of the summary it is a note', () => {
+    const above = goodSpec.replace('- Company: the end', '- Company: \`SessionEnd.tsx\` plays it; the end')
+    assert.ok(check('spec', above).some((f) => f.level === 'error' && f.what.startsWith('a technical detail above the decisions (')))
+    for (const t of ['pnpm channels check', 'scripts/lib/channels.mjs', 'useSessionEnd hook', 'end_session column']) {
+      assert.ok(check('spec', goodSpec.replace('one tap on a bowl', `one tap (${t}) on a bowl`)).some((f) => f.level === 'error' && /technical detail above/.test(f.what)), t)
+    }
+    const later = goodSpec.replace('Undo: revert the PR.', 'Undo: revert the PR (\`git revert\`).')
+    const f = check('spec', later)
+    assert.ok(passes(f))
+    assert.ok(f.some((x) => x.level === 'warn' && x.what.startsWith('a technical detail in the summary')))
+    // Below the hard stop it is allowed.
+    assert.deepEqual(check('spec', goodSpec.replace('(two-way: a setting later)', '(two-way: \`glow\` setting later)')), [])
+  })
+
+  it('product names are words, not technical detail; anything above the decisions is scanned (review findings)', () => {
+    const errs = (text) => check('spec', text).filter((f) => f.level === 'error').map((f) => f.what)
+    for (const w of ['iPhone and macOS users', 'iOS developers', 'iPad owners', 'eBay sellers']) {
+      assert.deepEqual(errs(goodSpec.replace('one tap on a bowl', `${w}: one tap on a bowl`)), [], w)
+    }
+    assert.ok(errs(goodSpec.replace('one tap on a bowl', 'useSessionEnd: one tap on a bowl')).some((w) => /technical detail above.*useSessionEnd/.test(w)))
+    const howItWorks = goodSpec.replace('## Decide\n', '## How it works\nA \`mini-keeper\` cron runs \`node cli.mjs clean\` over ~/worktrees.\n\n## Decide\n')
+    assert.ok(errs(howItWorks).some((w) => w.startsWith('a technical detail above the decisions')), errs(howItWorks).join('; '))
+    const title = goodSpec.replace('# Spec: a singing bowl ends a session', '# Spec: \`pnpm channels check\` in src/channels/runner.ts')
+    assert.ok(errs(title).some((w) => w.startsWith('a technical detail above the decisions')))
+    assert.deepEqual(check('spec', goodSpec), [], 'the Change line is metadata, not technical detail')
+  })
+
+  it('a door call that contradicts the rule gets a note (review finding: platform accounts are one-way)', () => {
+    const notes = (text) => check('spec', text).filter((f) => f.level === 'warn').map((f) => f.what)
+    const business = goodSpec.replace('**One bowl sound or three to pick from?**', '**Switch the account to a Business account?**')
+    assert.ok(notes(business).some((w) => /decision 1 is called a two-way door but names business account/i.test(w)), notes(business).join('; '))
+    assert.ok(notes(goodSpec.replace('The bowl glows when sound is off', 'A bio that points at the link')).some((w) => /names bio/.test(w)))
+    assert.deepEqual(notes(goodSpec.replace('The bowl glows when sound is off', 'A complete profile before the first post')), [], 'the word profile alone is not a profile change')
+  })
+
+  it('order: summary sections above the stop, Decided for you below, no one-way door decided for him', () => {
+    const errs = (text) => check('spec', text).filter((f) => f.level === 'error').map((f) => f.what)
+    const swapped = goodSpec.replace(/(## What it earns[\s\S]*?)(## Decide\n[\s\S]*?)(## Cost and risk)/, '$2$1$3')
+    assert.ok(errs(swapped).some((w) => w.startsWith("the summary's sections are out of order")), errs(swapped).join('; '))
+    const moved = goodSpec.replace(/## If you say nothing\nNothing is built; the task waits.\n\n---\n/, '---\n\n## If you say nothing\nNothing is built; the task waits.\n')
+    assert.ok(errs(moved).includes('"## If you say nothing" is below the hard stop: it belongs in the summary'), errs(moved).join('; '))
+    const oneWay = goodSpec.replace('(two-way: a setting later)', '(one-way door: a new table)')
+    assert.ok(errs(oneWay).some((w) => w.startsWith('a one-way door under Decided for you')))
+    assert.ok(check('spec', goodSpec.replace('The bowl glows when sound is off', 'The price is $4')).some((f) => f.level === 'warn' && /names price: if it cannot be undone/.test(f.what)))
+    const long = goodSpec.replace('- The bowl glows when sound is off (two-way: a setting later).', `- ${'The bowl glows softly when sound is off. '.repeat(6)}`)
+    assert.ok(check('spec', long).some((f) => f.level === 'warn' && f.what.startsWith('a line under Decided for you is')))
+  })
+
+  it('the summary: words counted without links and metadata, shown in Plannotator first', () => {
+    assert.equal(wordCount('Product: x\nSee https://a.example/b **bold** \`c\`'), 3)
+    const s = summaryOf(goodSpec)
+    assert.equal(s.stopped, true)
+    assert.ok(s.words > 80 && s.words < 160, String(s.words))
+    assert.doesNotMatch(s.text, /Decided for you/)
+    const doc = briefDoc({ kind: 'spec', key: 'MB-1', repo: 'maelstrom', product: 'tinybreath', line: 'a bowl', brief: goodSpec, links: [{ type: 'artifact', label: 'Design A', url: ART }] })
+    assert.ok(doc.indexOf('## Ask') < doc.indexOf('Links:'), 'the summary comes before the links')
+    assert.ok(doc.indexOf('## Decided for you') > doc.indexOf('Links:'))
+    assert.equal(doc.match(/## Ask/g).length, 1, 'nothing is read twice')
+    assert.doesNotMatch(memoSummary(goodSpec), /^# |Product:|Change:/m)
+    assert.equal(memoSummary('# Spec: old\n\n## Why\nx\n'), '', 'an older brief has no summary')
+  })
+
+  it('a design row gets the summary first too (review finding)', () => {
+    const list = [{ id: 'mb/4', state: 'blocked', kind: 'permission', stage: 'working', title: 't', msg: 'Design ready: the bowl' }]
+    const details = { 'mb/4': { task: { id: 'MB-4', title: 't', stage: 'working', description: 'Design review: yes' } } }
+    const [item] = collect({ board: memBoard({ list, details }), data: '/d', ...io({ '/d/tasks/mb/4/closing-note.md': goodSpec.replace('# Spec:', '# Design:') }), now: NOW })
+    assert.equal(item.kind, 'design')
+    assert.match(item.summary, /^## Ask/)
+    assert.ok(briefDoc(item).indexOf('## Ask') < briefDoc(item).indexOf('Links:'))
+  })
+
+  it('the pane shows the summary first, above the links', () => {
+    const list = [{ id: 'mb/3', state: 'blocked', kind: 'permission', stage: 'working', title: 't', msg: 'Spec ready for review: the bowl' }]
+    const details = { 'mb/3': { task: { id: 'MB-3', title: 't', stage: 'working', description: '' } } }
+    const [item] = collect({ board: memBoard({ list, details }), data: '/d', ...io({ '/d/tasks/mb/3/closing-note.md': goodSpec }), now: NOW })
+    assert.match(item.summary, /^## Ask\nApprove the singing bowl/)
+    const t = render({ items: [item], sel: 0, now: NOW }, 100, 80).map((l) => l.t).join('\n')
+    assert.ok(t.indexOf(' Summary') > -1 && t.indexOf(' Summary') < t.indexOf(' Links'), t)
+    assert.match(t, /Recommended: one, because/)
+    assert.ok(t.indexOf('The bowl glows when sound is off') > t.indexOf(' Below the summary'), 'below the hard stop comes after')
+    assert.equal(t.match(/Recommended: one, because/g).length, 1, 'nothing is read twice')
+  })
+
+  it('a pitch: the ask says ship, hold or cut; Cost and risk says how to undo', () => {
+    const errs = (text) => check('result', text).filter((f) => f.level === 'error').map((f) => f.what)
+    assert.ok(errs(goodPitch.replace('Ship it: small', 'Up to you: small')).includes('the ask does not say ship, hold or cut'))
+    assert.ok(errs(goodPitch.replace('Undo: revert the PR.', 'Low.')).includes('Cost and risk does not say how to undo it'))
+  })
+
+  it('names each gap in a pitch: media, placeholders; an em dash is a note', () => {
+    const bad = goodPitch.replace(`- Screenshot, phone: ${PHONE}\n`, '').replace(`- Video, the changed flow: ${VIDEO}\n`, '').replace('one tap on the bowl', 'one tap — <what the user gets>')
     const f = check('result', bad)
     const what = f.map((x) => x.what)
     assert.ok(what.some((w) => w.startsWith('no video link')), what.join('; '))
     assert.ok(what.includes('no phone screenshot (label it "phone")'))
-    assert.ok(what.includes('Risk and undo does not say how to undo it'))
-    assert.ok(what.includes('the recommendation does not say ship, hold or cut'))
     assert.ok(what.some((w) => w.startsWith('a placeholder is left')))
     assert.equal(f.find((x) => /em dash/.test(x.what))?.level, 'warn')
-    const noUi = goodPitch.replace(/## See it[\s\S]*?## Risk/, `## See it\nNo screen changes.\n- Pull request: ${PR}\n\n## Risk`)
+    const noUi = goodPitch.replace(/## See it[\s\S]*?## Distribution/, `## See it\nNo screen changes.\n- Pull request: ${PR}\n\n## Distribution`)
     assert.ok(passes(check('result', noUi)), 'no media needed when no screen changes')
   })
 
   it('"No screen changes." lifts the media check only as its own line under See it (review finding)', () => {
-    // The reviewer's case: See it has only the PR, and Risk mentions UI changes in passing.
-    const sneaky = goodPitch
-      .replace(/## See it[\s\S]*?## Risk and undo\n/, `## See it\n- Pull request: ${PR}\n\n## Risk and undo\nNo UI changes to the admin screens, only the session end screen changes.\n`)
+    const sneaky = goodPitch.replace(/## See it[\s\S]*?## Distribution/, `## See it\n- Pull request: ${PR}\n\n## Distribution`).replace('Undo: revert the PR.', 'No UI changes to the admin screens, only the end screen. Undo: revert the PR.')
     const what = check('result', sneaky).map((f) => f.what)
     assert.ok(what.some((w) => w.startsWith('no video link')), what.join('; '))
     assert.ok(what.includes('no desktop screenshot (label it "desktop")'))
     assert.ok(what.includes('no phone screenshot (label it "phone")'))
     assert.ok(!passes(check('result', sneaky)))
-    // A sentence that goes on, even under See it, does not count either.
-    const onward = goodPitch.replace(/## See it[\s\S]*?## Risk/, `## See it\nNo UI changes to the admin screens, only the end screen.\n- Pull request: ${PR}\n\n## Risk`)
+    const onward = goodPitch.replace(/## See it[\s\S]*?## Distribution/, `## See it\nNo UI changes to the admin screens, only the end screen.\n- Pull request: ${PR}\n\n## Distribution`)
     assert.ok(!passes(check('result', onward)))
-    // The line of its own elsewhere (not under See it) does not count.
-    const elsewhere = goodPitch.replace(/## See it[\s\S]*?## Risk and undo\n/, `## See it\n- Pull request: ${PR}\n\n## Risk and undo\nNo screen changes.\nRevert the PR.\n`)
+    const elsewhere = goodPitch.replace(/## See it[\s\S]*?## Distribution/, `## See it\n- Pull request: ${PR}\n\n## Distribution\nNo screen changes.`)
     assert.ok(!passes(check('result', elsewhere)))
-    // A spec: the escape counts only under Design.
-    const spec = goodSpec.replace(`- Design A, one bowl: ${ART}`, '- later').replace('Nothing open.', 'No screen changes.')
+    const spec = goodSpec.replace(`- Design A, one bowl: ${ART}`, '- later').replace('Nothing is built; the task waits.', 'No screen changes.')
     assert.ok(check('spec', spec).some((f) => f.what.startsWith('no design artifact link')))
   })
 
@@ -497,7 +606,7 @@ Ship it: small, tested, and it ends the quit moment.
     const details = { 'mb/2': { task: { id: 'MB-2', title: 't', stage: 'working', description: '' } } }
     const [item] = collect({ board: memBoard({ list, details }), data: '/d', ...io({ '/d/tasks/mb/2/closing-note.md': '# Result: x\n\n## See it\n- nothing\n' }), now: NOW })
     const t = render({ items: [item], sel: 0, now: NOW }, 100, 40).map((l) => l.t).join('\n')
-    assert.match(t, /Not complete: no "## What the user gets" section/)
+    assert.match(t, /Not complete: no "## Ask" section/)
   })
 
   it('the CLI: exit 1 with the gaps, exit 0 on a complete pitch, the kind from the title', (t) => {
@@ -510,7 +619,8 @@ Ship it: small, tested, and it ends the quit moment.
     assert.match(ok.stdout, /ok: the pitch has what the owner needs/)
     const no = spawnSync(process.execPath, [KIT, 'review', 'check', join(dir, 'bad.md')], { encoding: 'utf8' })
     assert.equal(no.status, 1)
-    assert.match(no.stdout, /missing {2}no "## Why" section/)
+    assert.match(no.stdout, /missing {2}no "## Ask" section/)
+    assert.match(ok.stdout, /summary {2}\d+ of 300 words above the hard stop/)
   })
 })
 
@@ -538,9 +648,32 @@ describe('the rules, the skills and the README name the same reports', () => {
   })
   it('the README lists the rules and the skills, and no rule or skill has an em dash', () => {
     const readme = read('README.md')
-    for (const f of ['rules/spec-review.md', 'rules/result-review.md']) assert.match(readme, new RegExp(`\\[\`${f.replace('.', '\\.')}\`\\]\\(${f.replace('.', '\\.')}\\)`))
+    for (const f of ['rules/decision-memo.md', 'rules/spec-review.md', 'rules/result-review.md']) assert.match(readme, new RegExp(`\\[\`${f.replace('.', '\\.')}\`\\]\\(${f.replace('.', '\\.')}\\)`))
     for (const s of ['`spec`', '`result-pitch`', '`distribution-reuse`']) assert.ok(readme.includes(s), s)
-    for (const f of ['rules/spec-review.md', 'rules/result-review.md', 'skills/spec/SKILL.md', 'skills/result-pitch/SKILL.md', 'skills/distribution-reuse/SKILL.md']) assert.doesNotMatch(read(f), /—/, f)
+    for (const f of ['rules/decision-memo.md', 'templates/spec-brief.md', 'templates/result-pitch.md', 'rules/spec-review.md', 'rules/result-review.md', 'skills/spec/SKILL.md', 'skills/result-pitch/SKILL.md', 'skills/distribution-reuse/SKILL.md']) assert.doesNotMatch(read(f), /—/, f)
+  })
+})
+
+describe('the decision memo: rule, templates, skills agree', async () => {
+  const { SECTIONS, SUMMARY_WORDS, check } = await import('../src/lib/review-check.mjs')
+  const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8')
+  it('each template has the sections the check needs, in order, with the hard stop between', () => {
+    for (const [kind, file] of [['spec', 'templates/spec-brief.md'], ['result', 'templates/result-pitch.md']]) {
+      const t = read(file)
+      const at = SECTIONS[kind].map((n) => t.indexOf(`## ${n}`))
+      assert.ok(at.every((v, i) => v !== -1 && (!i || v > at[i - 1])), `${file}: ${at}`)
+      assert.ok(t.indexOf('\n---\n') > t.indexOf('## If you say nothing') && t.indexOf('\n---\n') < t.indexOf('## Decided for you'), file)
+      // Only placeholders stand between the template and a passing memo.
+      assert.ok(check(kind, t).filter((f) => f.level === 'error').every((f) => /placeholder|shortened|no video|screenshot|no design|Change: openspec|names no number/.test(f.what)), check(kind, t).map((f) => f.what).join('; '))
+    }
+  })
+  it('the rule, the skills and the OpenSpec config name the same limit and doors', () => {
+    for (const f of ['rules/decision-memo.md', 'skills/spec/SKILL.md', 'skills/result-pitch/SKILL.md', 'rules/spec-review.md', 'rules/result-review.md']) {
+      assert.match(read(f), new RegExp(`\\b${SUMMARY_WORDS} words`), f)
+      if (f !== 'rules/decision-memo.md') assert.match(read(f), /decision-memo\.md/, f)
+    }
+    assert.match(read('templates/openspec/config.yaml'), /one-way door/)
+    assert.match(read('rules/decision-memo.md'), /## 3\. The guardrails[\s\S]*\*\*Gaps\*\*/)
   })
 })
 

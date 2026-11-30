@@ -24,6 +24,7 @@ import {
   row,
   afterRefresh,
   target,
+  summaryLines,
 } from '../herdr-app/review-list/rows.js'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -260,5 +261,23 @@ describe('review list mod: files and install', () => {
     const readme = read('README.md')
     assert.match(readme, /herdr-app\/install\.sh/)
     assert.match(readme, /review-list\.approve/)
+  })
+})
+
+describe('the summary on the detail', () => {
+  it('heads and lines of the decision memo summary, none for a PR or an older brief', () => {
+    const it0 = { kind: 'spec', summary: '## Ask\nApprove **the bowl**.\n\n## Decide\n1. One bowl?' }
+    assert.deepEqual(summaryLines(it0), [
+      { text: 'Ask', heading: true },
+      { text: 'Approve the bowl.', heading: false },
+      { text: 'Decide', heading: true },
+      { text: '1. One bowl?', heading: false },
+    ])
+    assert.deepEqual(summaryLines({ kind: 'pr', summary: 'x' }), [])
+    assert.deepEqual(summaryLines({ kind: 'spec', summary: '' }), [])
+  })
+  it('main.js draws the summary above the links', () => {
+    const main = readFileSync(new URL('../herdr-app/review-list/main.js', import.meta.url), 'utf8')
+    assert.ok(main.indexOf('summaryLines(it).map') < main.indexOf('links(it).map'))
   })
 })

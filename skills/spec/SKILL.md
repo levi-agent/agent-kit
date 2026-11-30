@@ -1,7 +1,7 @@
 ---
 name: spec
 description: >-
-  Plan bigger work before any code: an OpenSpec change (score, proposal, WHEN/THEN scenarios, design, tasks), designs as private Artifacts when screens change, and the owner's approval in Plannotator. Use, unasked, when a new feature, a bigger improvement or a bigger bugfix comes in (the dev-loop sends it here), for a task with 'Spec review: yes', 'write the spec', 'plan this feature', '/spec'.
+  Plan bigger work before any code: an OpenSpec change (score, proposal, WHEN/THEN scenarios, design, tasks), designs as private Artifacts when screens change, a decision memo for the owner (the ask, his decisions with a recommendation each, cost and risk, under 300 words) and his approval in Plannotator. Use, unasked, when a new feature, a bigger improvement or a bigger bugfix comes in (the dev-loop sends it here), for a task with 'Spec review: yes', 'write the spec', 'plan this feature', '/spec'.
 ---
 
 # Spec
@@ -14,7 +14,8 @@ skill. The rule this skill carries out is the kit's `rules/spec-review.md`.
 whether the work came as a board task, a ticket or a chat message. A `Spec review: yes` line only
 forces it for work the test would let through.
 
-The job: turn a task into a spec the owner can approve in two minutes, without opening a file. You
+The job: turn a task into a spec, and the spec into a decision memo the owner can approve in two minutes,
+without opening a file. You
 write the OpenSpec change, make the designs when screens change, write one brief, and stop. **You
 change no code**: no source file, no migration, no config, no dependency. The build starts only on the
 owner's yes, in this same conversation.
@@ -25,7 +26,8 @@ owner's yes, in this same conversation.
   artifact). If you find yourself in plan mode, report that and stop.
 - OpenSpec is a devDependency of the repo, pinned exactly. Check with `npx --no-install openspec --version`.
   Missing: add it the repo's way (`pnpm add -D -E @fission-ai/openspec@2.0.0`,
-  `npm i -D -E @fission-ai/openspec@2.0.0`), then `npx openspec init --tools none`. That one
+  `npm i -D -E @fission-ai/openspec@2.0.0`), then `npx openspec init --tools none`, and copy the kit's
+  `templates/openspec/config.yaml` to `openspec/config.yaml` when the repo has none. That one
   devDependency and its lockfile are the only files outside `openspec/` you may touch, and only when it
   is missing. Never `openspec install`, never a `curl … | sh` installer. The pin is the kit's
   (`rules/spec-review.md`, Setup); a newer release goes in on purpose, never as a side effect.
@@ -55,7 +57,7 @@ Then write, in `openspec/changes/<name>/`:
 |---|---|
 | `proposal.md` | The `value-score` skill's five lines first, above everything (`agent-kit plan-review` refuses a proposal without them). Then **Why** (one or two sentences), **What Changes** (bullets, `BREAKING` marked), **Capabilities** (new and modified, each becomes a spec file), **Impact** (code, APIs, data, dependencies) |
 | `specs/<capability>/spec.md` | `## ADDED` / `## MODIFIED` / `## REMOVED Requirements`; each `### Requirement:` has at least one `#### Scenario:` with `- **WHEN** …` and `- **THEN** …` lines. Behavior a user or another system can observe, no function names |
-| `design.md` | Context, Goals and Non-Goals, Decisions (each with the option you left out and why), Risks and Trade-offs |
+| `design.md` | Context, Goals and Non-Goals, Decisions (each with the option you left out and why, and one-way or two-way door), Risks and Trade-offs |
 | `tasks.md` | `## 1. <group>` with `- [ ] 1.1 <task>` checkboxes, in build order, each small enough for one sitting; mark which PR each group lands in when it is more than one |
 
 Write scenarios for what decides the design: the happy path, the empty state, the error a user can
@@ -71,29 +73,37 @@ Use the `design` skill. Publish each variant as a **private Claude Artifact** (t
 direction is open, one when it is not). Link each one as its whole URL. A spec with screens and no
 design is not ready: the owner decides on what he sees.
 
-## 4. The brief
+## 4. The brief: a decision memo
 
-In a board task, write it into the task's closing note (the board's `closing-note.md`, the path the
-task's rules give). Outside the board there is no closing note: the owner reads the change itself, so
-`proposal.md` also carries the design links, the complexity and what is open, and this section is done.
-The form is in `rules/spec-review.md` §2; every section is required:
+The owner is owner, CEO and CTO in one, and reads on a phone. He does not get the spec: he gets the decisions
+in it. The form and the reasons are in `rules/decision-memo.md`; copy `templates/spec-brief.md` and fill it.
 
-| Section | It holds |
-|---|---|
-| Why, What the user gets | the user's side, plain words, no feature names |
-| Scenarios | three to six `WHEN … THEN …` lines, the ones that decide it |
-| Design | each artifact on its own line with its label, and your recommendation in one line; "No screen changes." when none do |
-| Tasks | grouped, with how each is checked and how many PRs it takes |
-| Complexity | what it adds (concepts, screens, tables, dependencies, code to keep) and why that is worth it, or what you cut to keep it small; the section the owner reads hardest |
-| Open | what he has to decide; "Nothing open." when nothing is |
+In a board task, write it into the task's closing note (the board's `closing-note.md`, the path the task's
+rules give). Outside the board, write it into the change as `openspec/changes/<name>/brief.md`:
+`agent-kit plan-review` leads with it and refuses a change without it.
 
-Also a `Product: <name>` line and a `Change: openspec/changes/<name>` line under the title, each a paragraph of its own (a blank line between them, so Plannotator does not join them).
+1. **Sort the decisions.** Go through `design.md` and mark each decision a one-way door (money, data,
+   security, a public promise, architecture we keep, the brand: `rules/decision-memo.md` §2) or a two-way
+   door. One-way doors go under **Decide**, each with your recommendation, the option left out and the door.
+   Two-way doors you decide yourself and list under **Decided for you**, one line each with the undo.
+2. **The summary**, above a line `---`, at most 300 words: Ask (one line), What it earns (customer, company,
+   why now), Decide, Cost and risk (numbers: agent days, money a month, his minutes; what we keep; the no-gos;
+   the worst case and its undo), If you say nothing.
+3. **Below the stop**: Decided for you, then See it (each design artifact on its own line with its label,
+   and your recommendation in one line; "No screen changes." when none do).
+4. No code, paths, commands or identifiers above the decisions. Scenarios, requirements and tasks stay in the
+   change; the review list links it.
+
+Also a `Product: <name>` line and a `Change: openspec/changes/<name>` line under the title, each a paragraph
+of its own (a blank line between them, so Plannotator does not join them).
 
 Run the `unslop` skill on the brief (no em dashes, specifics first), then:
 
 ```bash
 node vendor/agent-kit/bin/agent-kit.mjs review check <closing-note.md> --kind spec   # exit 0 to stop
 ```
+
+It prints the summary's word count. Over 300: cut, or move the detail behind a link.
 
 ## 5. Stop for the owner
 

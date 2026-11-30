@@ -42,26 +42,33 @@ const pitch = ({ platform = '', see = `- Video, the changed flow: ${M}/flow.mp4\
 Product: tinybreath
 ${platform ? `Platform: ${platform}\n` : ''}
 ${change}
-## What the user gets
-One tap on the bowl ends the session.
+## Ask
+Ship it. It ends the session calmly.
 
-## Why we should add it
-People quit at the end of a session.
+## What it earns
+- Customer: one tap on the bowl ends the session.
+- Company: people quit at the end of a session.
 
-## Complexity
-One component and one sound; worth it because the end is where people quit.
+## Decide
+Nothing to decide beyond the ship.
+
+## Cost and risk
+- Built as approved: yes. Adds 1 component and 1 sound.
+- Risk: a loud bowl at night. Undo: revert the PR.
+
+## If you say nothing
+It waits: nothing merges and nothing is posted.
+
+---
+
+## Decided for you (veto any)
+- The bowl rings once (two-way: one line to change).
 
 ## See it
 ${see}
 
-## Risk and undo
-A loud bowl at night. Undo: revert the PR.
-
 ## Distribution
 ${dist}
-
-## Recommendation
-Ship it. It ends the session calmly.
 `
 
 function memBoard({ list = [], details = {} } = {}) {
@@ -132,7 +139,7 @@ describe('1. order of stops: a result comes from the board’s ready to approve'
     const r = byId['mb/3']
     assert.equal(r.kind, 'result')
     assert.equal(r.prUrl, PR, 'details may still give { url }')
-    assert.ok(r.findings.some((f) => /no "## What the user gets"/.test(f.what)))
+    assert.ok(r.findings.some((f) => /no "## Ask"/.test(f.what)))
   })
 
   it('"Result ready" reported by hand is shown, but says to send it back', () => {

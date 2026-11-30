@@ -8,8 +8,8 @@
  *   agent-kit plan-review --install     install the pinned Plannotator if needed, configure this machine
  *   agent-kit plan-review --status      Plannotator's version and the tailnet's state; installs nothing
  *
- * A change folder is reviewed as one document: proposal, specs, design, tasks, titled with the
- * change id. Exit codes of a review come from the decision: 0 approved, 1 feedback (the decision
+ * A change folder is reviewed as one document: its brief.md (the decision memo, rules/decision-memo.md; refused
+ * when it is missing or fails `agent-kit review check --kind spec`) first, then proposal, specs, design, tasks. Exit codes of a review come from the decision: 0 approved, 1 feedback (the decision
  * JSON on stdout), 2 the review could not start or left no decision, 3 dismissed. With --detach the
  * command exits 0 once the page is up and the review's own code lands in <prefix>.exit; 4 when no
  * address came within 90 s (the review keeps running).
@@ -33,6 +33,7 @@ import {
   tailscaleStatus,
   withoutDetach,
 } from './lib/plan-review.mjs'
+import { check, passes } from './lib/review-check.mjs'
 
 const KIT = fileURLToPath(new URL('../bin/agent-kit.mjs', import.meta.url))
 
@@ -61,7 +62,11 @@ function review(target) {
   if (!fs.existsSync(absolute)) throw new Error(`No plan or change at ${absolute}`)
   if (fs.statSync(absolute).isDirectory()) {
     if (!isChange(absolute)) throw new Error(`${absolute} is not an OpenSpec change folder (no proposal.md)`)
-    const { title, markdown } = changeDocument(absolute)
+    const { title, markdown, brief } = changeDocument(absolute)
+    // The owner decides on the decision memo (rules/decision-memo.md), never on the change itself.
+    if (!brief) throw new Error(`${absolute} has no brief.md: write the decision memo there (vendor/agent-kit/templates/spec-brief.md), then run agent-kit review check ${path.join(target, 'brief.md')} --kind spec`)
+    const findings = check('spec', brief)
+    if (!passes(findings)) throw new Error(`${path.join(absolute, 'brief.md')} is not ready for the owner:\n${findings.filter((f) => f.level === 'error').map((f) => `  missing  ${f.what}`).join('\n')}`)
     const bin = install()
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-review-change-'))
     try {

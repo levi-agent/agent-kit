@@ -64,6 +64,18 @@ export function linkName(l) {
   return `${type}: ${label}`;
 }
 
+/**
+ * The decision memo's summary (rules/decision-memo.md) as the detail's first lines: a section name as a heading,
+ * every other line as text, Markdown bold dropped. None for a PR row or a brief without a hard stop.
+ */
+export function summaryLines(it) {
+  if (!it || it.kind === "pr" || !it.summary) return [];
+  return String(it.summary).split("\n").filter((l) => l.trim()).map((l) => {
+    const h = /^##\s+(.*)$/.exec(l);
+    return h ? { text: h[1], heading: true } : { text: l.replace(/\*\*/g, ""), heading: false };
+  });
+}
+
 /** What the detail says under the links: the brief, the change, gaps and the other row. */
 export function notes(it) {
   const out = [];

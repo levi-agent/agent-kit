@@ -237,6 +237,10 @@ export function isChange(dir) {
  * specs/<capability>/spec.md, design.md, tasks.md, in that order, each under a heading of its own
  * with its headings shifted one level. Throws when the proposal does not open with the value-score
  * lines: the owner decides on the score first.
+ *
+ * With a `brief.md` (the decision memo, rules/decision-memo.md) the document is the brief, as written and
+ * titled by its own title line, and the change follows it below a hard stop, under "Detail for the agents":
+ * the owner reads the summary and stops.
  */
 export function changeDocument(dir) {
   const id = path.basename(path.resolve(dir))
@@ -253,7 +257,10 @@ export function changeDocument(dir) {
     if (fs.existsSync(path.join(dir, file))) sections.push([heading, read(file)])
   }
   const body = sections.map(([heading, text]) => `## ${heading}\n\n${shiftHeadings(text)}`).join('\n\n')
-  return { title: id, markdown: `# ${id}\n\n${body}\n` }
+  if (!fs.existsSync(path.join(dir, 'brief.md'))) return { title: id, markdown: `# ${id}\n\n${body}\n` }
+  const brief = read('brief.md')
+  const detail = `## Detail for the agents\n\nYou do not need this to decide: it is what the agents build from.\n\n${shiftHeadings(body)}`
+  return { title: id, markdown: `${brief}\n\n---\n\n${detail}\n`, brief }
 }
 
 // ---------------------------------------------------------------------------------------------

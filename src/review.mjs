@@ -43,7 +43,7 @@ import {
   sendBack as sendBackTo,
   toNotify,
 } from './lib/review.mjs'
-import { check, passes } from './lib/review-check.mjs'
+import { check, passes, SUMMARY_WORDS, summaryOf } from './lib/review-check.mjs'
 import { ownerLogin } from './lib/pr-review.mjs'
 import { collectPrs, prStates, slugOf } from './lib/waiting-prs.mjs'
 
@@ -424,6 +424,7 @@ function cmdCheck() {
   const change = changeOf(text)
   const findings = check(k, text, { unarchived: k === 'result' && Boolean(change) && existsSync(join('openspec', 'changes', change)) })
   for (const f of findings) console.log(`${f.level === 'error' ? 'missing' : 'note   '}  ${f.what}`)
+  console.log(`summary  ${summaryOf(text).words} of ${SUMMARY_WORDS} words above the hard stop`)
   if (!passes(findings)) process.exit(1)
   console.log(`ok: the ${k === 'spec' ? 'brief' : 'pitch'} has what the owner needs to decide${findings.length ? ' (notes above)' : ''}.`)
 }

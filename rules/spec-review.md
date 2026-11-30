@@ -61,41 +61,33 @@ config. What it writes:
 2. When screens change: the designs as **private Claude Artifacts**, made with the `design` skill
    (two or three variants when the direction is open, one when it is not).
 3. The brief, in the task's closing note (the board's `closing-note.md`). It is the one thing the
-   owner reads, so it stands alone: he never opens the change folder to decide.
+   owner reads, so it stands alone: he never opens the change folder to decide. It is a **decision memo**
+   ([`decision-memo.md`](decision-memo.md)), not a summary of the spec: at most 300 words above a hard stop
+   with the ask, what it earns, the decisions he must make (each with a recommendation and a one-way or
+   two-way door), cost and risk, and what happens if he says nothing; below the stop, the decisions the agent
+   took for him, one line each, and the designs. The template is
+   [`templates/spec-brief.md`](../templates/spec-brief.md):
 
    ```markdown
-   # Spec: <what changes, in a line>
+   # Spec: <what the user gets, in a line>
 
    Product: <product>
 
    Change: openspec/changes/<name>
 
-   ## Why
-   <two or three sentences: the problem, who has it, why now>
+   ## Ask
+   ## What it earns
+   ## Decide
+   ## Cost and risk
+   ## If you say nothing
 
-   ## What the user gets
-   <the benefit, in the user's words: what they can do after that they could not before>
+   ---
 
-   ## Scenarios
-   - WHEN <situation> THEN <what the user sees>
-   - (three to six, the ones that decide the design; the rest are in the change)
-
-   ## Design
-   - Variant A, <one-line idea>: https://claude.ai/artifact/<id>
-   - Recommended: <variant, and why in one line>
-
-   ## Tasks
-   1. <task>, <how it is checked>
-   (from tasks.md, grouped; the number of PRs it takes)
-
-   ## Complexity
-   <what it adds: new concepts, screens, tables, dependencies, code to keep>
-   <why that is worth it, or what was cut to keep it small>
-
-   ## Open
-   <what the owner has to decide, if anything; else "Nothing open.">
+   ## Decided for you (veto any)
+   ## See it
    ```
 
+   - Scenarios, requirements and tasks stay in the change. The review list links it on GitHub.
    - Every link is the whole URL, one per line, the label before it.
    - The brief passes `agent-kit review check <closing-note.md> --kind spec` (in a repo:
      `node vendor/agent-kit/bin/agent-kit.mjs review check …`), and the change passes
@@ -112,11 +104,13 @@ config. What it writes:
 ## 3. In the review list, or in Plannotator directly
 
 Outside the board (a chat, a ticket, a Claude Code remote-control session) there is no closing note and
-no review list: the agent opens the change itself, assembled into one document (proposal, specs, design,
-tasks), with `agent-kit plan-review openspec/changes/<name>` and acts on its exit code (README, "Plan
-review"). The proposal then also carries the design links, the complexity and what is open.
+no review list: the agent writes the brief into the change as `brief.md` and opens the change with
+`agent-kit plan-review openspec/changes/<name>`, which leads with the brief (and refuses a change without one,
+or with one that fails the check), then the proposal, specs, design and tasks below a hard stop. It acts on
+the exit code (README, "Plan review").
 
-On the board, the task shows as a `spec` row: product, age, the one line. Enter copies its link ([1], the brief on GitHub at the PR head), `p` opens the brief in Plannotator (in a
+On the board, the task shows as a `spec` row: product, age, the one line. The detail shows the brief's summary
+first. Enter copies its link ([1], the brief on GitHub at the PR head), `p` opens the brief in Plannotator (in a
 new tab of the CEO's workspace), where `A` approves and `E` sends the comments back; in the list, `a`
 approves and `b` sends back one line. The detail shows every link whole and the change's folder.
 
@@ -159,7 +153,9 @@ archived. Before the stop has none of these costs; its only cost is the revert o
 ## Setup in a repo, once
 
 - `npm i -D -E @fission-ai/openspec@2.0.0` (or the repo's package manager, always the exact version),
-  then `npx openspec init --tools none`. Only a release older than two weeks goes in: 2.0.0 is the pin
+  then `npx openspec init --tools none`, and copy the kit's `templates/openspec/config.yaml` to
+  `openspec/config.yaml` (its rules tell `openspec instructions` to mark every decision one-way or two-way).
+  Only a release older than two weeks goes in: 2.0.0 is the pin
   as of 2026-11-27, when 2.2.0 was three days old. A bump is its own change, the version here, in the
   `spec` skill and in `src/lib/spec.mjs` together.
 - `--tools none`: the `spec` skill is the agent's instruction, so OpenSpec's own agent files are not
