@@ -29,7 +29,7 @@ import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { confirmLine } from './pr-review.mjs'
 import { check, section, summaryOf } from './review-check.mjs'
-import { MARKS, markOf } from './review-marks.mjs'
+import { MARKS, current, markOf } from './review-marks.mjs'
 
 /** A Claude Artifact link, matched whole: https://claude.ai/artifact/<id> (or /code/artifact/<id>). */
 export const ARTIFACT = /https:\/\/claude\.ai\/(?:code\/)?artifact\/[A-Za-z0-9_-]+/g
@@ -274,6 +274,17 @@ export function boardClient(bin, run) {
     delegate: (id, extra = []) => call(['delegate', id, ...extra]),
     add: (title, extra = []) => call(['add', title, ...extra]),
     finish: (id) => call(['finish', id]),
+    // The repo's short key (KIT, MB), as `show --repo` prints its repo.key; asked once per repo.
+    repoKey: (() => {
+      const known = new Map()
+      return (repo) => {
+        if (!known.has(repo)) {
+          const r = call(['show', '--repo', repo])
+          known.set(repo, r.ok ? (/^\W*repo\.key\s+([A-Za-z][A-Za-z0-9]*)\b/m.exec(r.out)?.[1] ?? '') : '')
+        }
+        return known.get(repo)
+      }
+    })(),
   }
 }
 
@@ -606,18 +617,39 @@ export const newestFirst = (items) => [...items].sort((a, b) => (b.at || 0) - (a
  * The whole list for the pane: the tasks and the PRs, newest first. A PR that is also a result's PR keeps
  * its own row (its approval stays on GitHub); both rows say so.
  */
-export function merge(tasks = [], prs = []) {
-  const byUrl = new Map(prs.map((p) => [p.url, p]))
-  const out = [...tasks.map((t) => ({ ...t })), ...prs.map((p) => ({ product: p.repo, line: p.title, ...p }))]
+export function merge(tasks = [], prs = [], { keyOf = () => '' } = {}) {
+  const out = tasks.map((t) => ({ ...t }))
+  const folded = new Set()
   for (const t of out) {
-    if (t.kind === 'pr' || !t.prUrl || !byUrl.has(t.prUrl)) continue
-    t.github = byUrl.get(t.prUrl).key
-    // Its CI is the PR's: the row's mark says when it runs or fails.
-    if (byUrl.get(t.prUrl).ci && !t.ci) t.ci = byUrl.get(t.prUrl).ci
-    const pr = out.find((p) => p.kind === 'pr' && p.url === t.prUrl)
-    if (pr) pr.result = t.key
+    if (t.kind !== 'result') continue
+    // A task's result and its PR are one row: approving the result is the GitHub approval when the PR needs one.
+    const p = prs.find((x) => (t.prUrl && x.url === t.prUrl) || (x.task && x.task === t.id))
+    if (!p) continue
+    folded.add(p.id)
+    t.pr = p
+    t.github = p.key
+    if (!t.prUrl) t.prUrl = p.url
+    // Its CI is the PR's: the row's mark says when it runs or fails; a push past his approval makes it "approve again".
+    if (p.ci && !t.ci) t.ci = p.ci
+    if (p.headMoved) t.headMoved = true
   }
-  return newestFirst(out)
+  const rest = prs.filter((p) => !folded.has(p.id)).map((p) => ({ product: p.repo, line: p.title, ...p }))
+  return newestFirst([...out, ...rest].map((it) => ({ ...it, ref: refOf(it, keyOf) })))
+}
+
+/** A board task id as the owner says it: `agent-kit/23` → KIT-23 (keyOf: repo → its key); a KEY-n stays. */
+export function taskRef(id = '', keyOf = () => '') {
+  const m = /^([^/]+)\/(\d+)$/.exec(String(id))
+  if (!m) return String(id)
+  const k = keyOf(m[1])
+  return k ? `${k}-${m[2]}` : String(id)
+}
+
+/** A row's id column: its board task (KIT-23) and its PR number (#47) when it has them, else what it has. */
+export function refOf(it = {}, keyOf = () => '') {
+  const task = it.kind === 'pr' ? it.task : /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(String(it.key ?? '')) ? it.key : it.id
+  const n = it.kind === 'pr' ? it.number : it.pr?.number ?? /\/pull\/(\d+)/.exec(String(it.prUrl ?? ''))?.[1]
+  return [task ? taskRef(task, keyOf) : '', n ? `#${n}` : ''].filter(Boolean).join(' ')
 }
 
 /** What the agent hears on a design approve (kind design), and on a send back of one. */
@@ -951,7 +983,7 @@ export function render(state, cols, rows) {
   const count = items.length
   const left = items.filter((it) => it.left).length
   const hidden = state.skipped ? ` · ${state.skipped} skipped` : ''
-  const nPr = items.filter((it) => it.kind === 'pr' && !it.left).length
+  const nPr = items.filter((it) => (it.kind === 'pr' || it.pr) && !it.left).length
   const counts = `${count - left} waiting${nPr ? ` (${nPr} on GitHub)` : ''}${left ? ` · ${left} approved here` : ''}`
   const repos = state.repos ?? []
   const scope = !repos.length ? '' : state.allRepos ? ` · all repos (R: ${repos.join(', ')})` : ` · ${repos.join(', ')}${state.otherRepos ? ` (R: all repos, ${state.otherRepos} more)` : ' (R: all repos)'}`
@@ -962,17 +994,20 @@ export function render(state, cols, rows) {
   const first = Math.min(Math.max(0, sel - listRows + 1), Math.max(0, count - listRows))
   // The product column is as wide as the longest product shown, up to 14.
   const pw = Math.min(14, Math.max(7, ...items.slice(first, first + listRows).map((it) => String(it.product ?? it.repo ?? '').length)))
+  // The id column (KIT-23 #47, MB-655 #765, #1646): one width for every row of the list, so it never shifts.
+  const rw = Math.min(20, Math.max(0, ...items.map((it) => String(it.ref ?? '').length)))
   const grouped = new Set(items.map((it) => it.repo)).size > 1
   for (let i = first; i < first + listRows && i < count; i++) {
     const it = items[i]
     // More than one repo: a line naming the repo where its rows begin (and atop the window).
     if (grouped && (i === first || items[i - 1].repo !== it.repo)) top.push({ t: cut(` ── ${it.repo} ${'─'.repeat(Math.max(0, W - String(it.repo).length - 5))}`, W), s: 'dim' })
-    const st = state.statusOf?.(it.id)
+    const st = current(it, state.statusOf?.(it.id))
     const tag = st?.short || (KIND[it.kind] ?? it.kind)
     const product = cut(String(it.product ?? it.repo ?? ''), pw).padEnd(pw)
     // One leading state mark per row, in one column (review-marks.mjs): the work board's glyph and colour.
     const m = markOf(it, st)
-    const head = `${i === sel ? '▸' : ' '} ${m.mark} ${tag.padEnd(6)} ${product} ${age(it.at, now).padStart(6)}  `
+    const ref = rw ? `${cut(String(it.ref ?? ''), rw).padEnd(rw)} ` : ''
+    const head = `${i === sel ? '▸' : ' '} ${m.mark} ${ref}${tag.padEnd(6)} ${product} ${age(it.at, now).padStart(6)}  `
     top.push({ t: cut(head + (it.line || it.title || ''), W), s: i === sel ? 'sel' : it.left ? 'dim' : it.kind === 'stuck' ? 'warn' : '', mark: { at: 2, ink: m.ink, state: m.state } })
   }
   if (count > listRows) top.push({ t: cut(` ${first + 1}-${Math.min(count, first + listRows)} of ${count} (↑↓)`, W), s: 'dim' })
@@ -985,12 +1020,16 @@ export function render(state, cols, rows) {
   // A confirm or a field speaks of the row it was opened on (state.target), not of the selection.
   const cur = (mode === 'confirm' || mode === 'input') && state.target ? items.find((it) => it.id === state.target) ?? items[sel] : items[sel]
   if (mode === 'confirm' && cur?.kind === 'pr') for (const l of wrap(` ${confirmLine(cur, state.owner)}`, W)) foot.push({ t: l, s: 'warn' })
+  else if (mode === 'confirm' && cur?.kind === 'result' && cur?.pr && !cur?.lost) for (const l of wrap(` ${resultConfirmLine(cur, state.owner)}`, W)) foot.push({ t: l, s: 'warn' })
   else if (mode === 'confirm')
     foot.push({ t: cut(cur?.kind === 'result' && cur?.lost ? ` Put ${cur?.key} back on the board's finish line (it returns as ready to approve)? y / n` : cur?.kind === 'result' ? ` Approve ${cur?.key}: the board merges it, then the drafts post? y / n` : ` Approve ${cur?.key} and start the build? y / n`, W), s: 'warn' })
   else if (mode === 'input') {
     const ask = cur?.kind === 'pr' ? (state.inputFor === 'comment' ? ` Comment on ${cur.key} on GitHub, as ${state.owner || 'you'} (Enter posts, Esc cancels):` : ` Request changes on ${cur.key} on GitHub, as ${state.owner || 'you'} (Enter posts, Esc cancels):`) : ' Send back (Enter sends, Esc cancels):'
     foot.push({ t: cut(ask, W), s: 'warn' })
     for (const l of wrap(`> ${state.input ?? ''}▏`, W)) foot.push({ t: l, s: '' })
+  } else if (mode === 'help') {
+    // The legend in the footer, a few lines whatever the pane's height: the detail above it stays on screen.
+    foot.push(...legendLines(W), { t: cut(' ? or Esc closes · J/K, PgDn/PgUp scroll · the keys are below the detail', W), s: 'dim' })
   } else {
     const keys = cur?.kind === 'pr' ? PR_KEYS : KEYS.map(([k, v]) => [k, k === 'a' ? APPROVES[cur?.kind] ?? v : v])
     const parts = keys.map(([k, v]) => `${k} ${v}`)
@@ -1007,7 +1046,9 @@ export function render(state, cols, rows) {
   if (state.status) for (const l of wrap(state.status, W - 1).slice(0, 3)) foot.push({ t: ` ${l}`, s: state.statusStyle || 'ok' })
 
   const room = H - top.length - foot.length
-  const body = mode === 'help' ? helpBlocks(W) : detailBlocks(items[sel], state, W, now)
+  // The legend never hides the detail: with ? open, the marks stand in the footer (legendLines), and the detail comes
+  // first in the body, then what each mark says in full, then the keys.
+  const body = mode === 'help' ? helpBlocks(W, detailBlocks(items[sel], state, W, now)) : detailBlocks(items[sel], state, W, now)
   const shown = []
   const total = body.reduce((n, b) => n + b.length, 0)
   let skip = Math.max(0, state.scroll ?? 0)
@@ -1050,10 +1091,10 @@ function detailBlocks(it, state, W, now) {
   if (!it) return []
   if (it.kind === 'pr') return prBlocks(it, state, W, now)
   const blocks = []
-  const st = state.statusOf?.(it.id)
+  const st = current(it, state.statusOf?.(it.id))
   const what = { spec: 'spec ready', design: 'design ready', result: 'result ready', plan: 'plan ready', stuck: 'approved, not building' }[it.kind]
   const product = it.product && it.product !== it.repo ? `${it.product} (${it.repo})` : it.repo
-  const head = [{ t: cut(` ${it.key} · ${product} · ${what} ${age(it.at, now)} ago`, W), s: it.kind === 'stuck' ? 'warn' : 'head' }]
+  const head = [{ t: cut(` ${it.ref || it.key} · ${product} · ${what} ${age(it.at, now)} ago`, W), s: it.kind === 'stuck' ? 'warn' : 'head' }]
   for (const l of wrap(it.title, W - 1)) head.push({ t: ` ${l}`, s: '' })
   head.push(...stateLines(it, st, W))
   if (it.line && it.line !== it.title) for (const l of wrap(it.line, W - 1)) head.push({ t: ` ${l}`, s: 'dim' })
@@ -1065,22 +1106,19 @@ function detailBlocks(it, state, W, now) {
     const shown = errors.slice(0, 3).map((f) => f.what).join('; ')
     for (const l of wrap(`Not complete: ${shown}${errors.length > 3 ? `; and ${errors.length - 3} more` : ''}. Send it back or ask the agent.`, W - 1)) head.push({ t: ` ${l}`, s: 'warn' })
   }
-  if (it.github) for (const l of wrap(`Its PR also waits for your approval on GitHub (${it.github}): approve the PR there first, then the result here (the board merges it).`, W - 1)) head.push({ t: ` ${l}`, s: 'warn' })
+  if (it.pr) {
+    const p = it.pr
+    for (const l of wrap(`Its PR ${p.key} also needs your approval on GitHub (${p.why.join('; ')}; ${CI[p.ci] ?? p.ci}). a approves both: the PR on GitHub as you, at ${String(p.head).slice(0, 7)}, then the board merges it.`, W - 1)) head.push({ t: ` ${l}`, s: 'warn' })
+    if (p.headMoved) for (const l of wrap(`You approved ${String(p.approvedAt).slice(0, 7) || 'an older commit'} of its PR; the head is ${String(p.head).slice(0, 7)} now, so the merge gate does not count it. a approves the head.`, W - 1)) head.push({ t: ` ${l}`, s: 'warn' })
+  }
   if (it.ready) for (const l of wrap(`Ready to approve on the board${it.boardSays ? `: ${it.boardSays}` : ''}`, W - 1)) head.push({ t: ` ${l}`, s: 'dim' })
   else if (it.lost) for (const l of wrap(`The board marked it an error after it was ready to approve (${it.boardSays || 'no message'}). a puts it back on the board's finish line (herdr-projects finish): it returns as ready to approve, and nothing merges before your next a.`, W - 1)) head.push({ t: ` ${l}`, s: 'warn' })
   else if (it.specEnded) for (const l of wrap(`Its agent ended its turn instead of stopping, so the board opened a PR for the spec alone. a tells it to build (nothing merges), b sends the spec back.`, W - 1)) head.push({ t: ` ${l}`, s: 'warn' })
   else if (it.boardSays) for (const l of wrap(`The board marked it an error (${it.boardSays}), but its last report stands: approve or send back as usual.`, W - 1)) head.push({ t: ` ${l}`, s: 'warn' })
   blocks.push(head)
   // The decision memo's summary first: the ask, the decisions, cost and risk, what happens on silence.
-  if (it.summary) {
-    const sum = [{ t: ' Summary', s: 'head' }]
-    for (const line of it.summary.split('\n')) {
-      const h = /^##\s+(.*)$/.exec(line)
-      if (h) sum.push({ t: cut(` ${h[1]}`, W), s: 'dim' })
-      else if (line.trim()) for (const l of wrap(line.replace(/\*\*/g, ''), W - 1)) sum.push({ t: ` ${l}`, s: '' })
-    }
-    blocks.push(sum)
-  }
+  if (it.summary) blocks.push(summaryBlock(it.summary, ' Summary', W))
+  else if (it.pr) blocks.push(prDecision(it.pr, W))
   const links = it.links ?? []
   if (links.length) {
     blocks.push([{ t: ' Links', s: 'head' }])
@@ -1143,16 +1181,49 @@ function detailBlocks(it, state, W, now) {
   return blocks
 }
 
-/** The detail of a PR: the whole URL, who and why, the gate-reviewer's sentences, CI. Nothing here approves. */
+/** A decision memo's summary as a block: its section names dim, its lines wrapped, Markdown bold dropped. */
+function summaryBlock(summary, title, W) {
+  const sum = [{ t: title, s: 'head' }]
+  for (const line of String(summary).split('\n')) {
+    const h = /^##\s+(.*)$/.exec(line)
+    if (h) sum.push({ t: cut(` ${h[1]}`, W), s: 'dim' })
+    else if (line.trim()) for (const l of wrap(line.replace(/\*\*/g, ''), W - 1)) sum.push({ t: ` ${l}`, s: '' })
+  }
+  return sum
+}
+
+/** The confirm before `a` on a result whose PR needs his GitHub approval: both, in one line. */
+export function resultConfirmLine(it, owner) {
+  const p = it.pr
+  return `Approve ${it.ref || it.key}: its PR ${p.slug ?? p.repo}#${p.number} at ${String(p.head ?? '').slice(0, 7) || '(head unknown)'} on GitHub as ${owner || '(no owner set)'}, then the board merges it? y / n`
+}
+
+/** When a PR carries no decision memo and no gate-reviewer sentences: said plainly, never "open the PR". */
+export const NO_MEMO = 'No memo: ask the CEO. The PR body and its task report carry no decision memo and no gate-reviewer sentences (what changes, what could go wrong, how to undo).'
+
+/**
+ * What the owner decides on a PR, as the detail's first block after the head: the decision memo at the top of its
+ * body (or its task's closing note), else the gate-reviewer's three sentences, else NO_MEMO.
+ */
+export function prDecision(it, W) {
+  if (it.summary) return summaryBlock(it.summary, ' Your decision', W)
+  if (it.sentences) return [{ t: ' Your decision (the gate reviewer)', s: 'head' }, ...wrap(it.sentences, W - 1).map((t) => ({ t: ` ${t}`, s: '' }))]
+  return [{ t: ' Your decision', s: 'head' }, ...wrap(NO_MEMO, W - 1).map((t) => ({ t: ` ${t}`, s: 'warn' }))]
+}
+
+/** The detail of a PR: the decision first, then the whole URL, why, CI. Nothing here approves but a, in his name. */
 function prBlocks(it, state, W, now) {
   const blocks = []
-  const st = state.statusOf?.(it.id)
+  const st = current(it, state.statusOf?.(it.id))
   const head = [{ t: cut(` ${it.key} · ${it.repo} · open ${age(it.at, now)} · approve on GitHub`, W), s: 'head' }]
   for (const l of wrap(it.title, W - 1)) head.push({ t: ` ${l}`, s: '' })
   head.push(...stateLines(it, st, W))
-  if (st?.line) for (const l of wrap(st.line, W - 1)) head.push({ t: ` ${l}`, s: 'ok' })
+  if (it.headMoved) for (const l of wrap(`You approved ${String(it.approvedAt).slice(0, 7) || 'an older commit'}; the head is ${String(it.head).slice(0, 7)} now, and what came since is not only a merge of the base branch, so the merge gate does not count your approval. Look again, then a approves the head.`, W - 1)) head.push({ t: ` ${l}`, s: 'warn' })
+  if (st?.line) for (const l of wrap(st.line, W - 1)) head.push({ t: ` ${l}`, s: st.ok === false ? 'warn' : 'ok' })
   if (it.result) for (const l of wrap(`Its result pitch waits in this list too (${it.result}).`, W - 1)) head.push({ t: ` ${l}`, s: 'dim' })
   blocks.push(head)
+  // The decision before anything else: above the keys, the link, why and CI.
+  blocks.push(prDecision(it, W))
   // The board opens every PR as a draft: that is its way, not a step for him. GitHub takes his approval on a draft.
   blocks.push(wrap(`Approve it on GitHub: a approves it here as you (it asks first), c comments, b requests changes; ⏎ copies its link, o opens it.${it.draft ? ' GitHub shows it as a draft; approve it all the same.' : ''}${it.agentWorking ? ' Its task still reads "working" on the board.' : ''}`, W - 1).map((t) => ({ t: ` ${t}`, s: 'ok' })))
   const link = [{ t: ' Pull request', s: 'dim' }, ...urlLines(it.url, W).map((t) => ({ t, s: 'link', url: it.url }))]
@@ -1161,18 +1232,36 @@ function prBlocks(it, state, W, now) {
   blocks.push([{ t: ' Why it needs you', s: 'head' }, ...it.why.flatMap((w) => wrap(`- ${w}`, W - 1).map((t) => ({ t: ` ${t}`, s: '' })))])
   const ci = [{ t: cut(` ${CI[it.ci] ?? it.ci}${it.ciFailing?.length ? `: ${it.ciFailing.join(', ')}` : ''}`, W), s: it.ci === 'failing' ? 'warn' : it.ci === 'passing' ? 'ok' : 'dim' }]
   blocks.push(ci)
-  blocks.push([
-    { t: ' What to decide', s: 'head' },
-    ...wrap(it.sentences || 'No gate-reviewer sentences in the PR body or the task report. Open the PR.', W - 1).map((t) => ({ t: ` ${t}`, s: it.sentences ? '' : 'dim' })),
-  ])
+  // With a memo on top, the gate reviewer's sentences (when there are some) follow as a second opinion.
+  if (it.summary && it.sentences) blocks.push([{ t: ' The gate reviewer', s: 'head' }, ...wrap(it.sentences, W - 1).map((t) => ({ t: ` ${t}`, s: '' }))])
   return blocks
 }
 
-function helpBlocks(W) {
-  // The row marks first: what each leading icon says (the work board's glyphs and colours).
+/** Each mark in a word or two, for the footer's legend while ? is open. */
+export const MARK_WORDS = { decide: 'your decision', again: 'approve again', approved: 'approved by you', back: 'sent back', failing: 'failing', running: 'CI running', draft: 'draft', done: 'done' }
+
+/** The legend as a few footer lines: "? your decision  ? approve again  ◇ approved by you …", each mark in its ink. */
+export function legendLines(W) {
+  const out = []
+  let line = { t: ' ', s: 'dim', marks: [] }
+  for (const [state, m] of Object.entries(MARKS)) {
+    const part = `${m.mark} ${MARK_WORDS[state] ?? state}`
+    if (line.t.length > 1 && line.t.length + 2 + part.length > W - 1) {
+      out.push(line)
+      line = { t: ' ', s: 'dim', marks: [] }
+    }
+    if (line.t.length > 1) line.t += '  '
+    line.marks.push({ at: line.t.length, ink: m.ink, state })
+    line.t += part
+  }
+  out.push(line)
+  return out.map((l) => ({ ...l, t: cut(l.t, W) }))
+}
+
+function helpBlocks(W, detail = []) {
+  // The detail first (the footer holds the legend in short), then what each mark says, then the keys.
   const legend = [{ t: ' Row marks', s: 'head' }]
   for (const [state, m] of Object.entries(MARKS)) for (const [n, l] of wrap(m.says, W - 4).entries()) legend.push(n ? { t: `   ${l}`, s: '' } : { t: ` ${m.mark} ${l}`, s: '', mark: { at: 1, ink: m.ink, state } })
-  legend.push({ t: '', s: '' })
   const lines = [{ t: ' Keys', s: 'head' }]
   const help = [
     ['↑↓ j k', 'choose a row (newest first)'],
@@ -1195,5 +1284,6 @@ function helpBlocks(W) {
     lines.push({ t: cut(` ${k}`, W), s: 'head' })
     for (const l of wrap(v, W - 4)) lines.push({ t: `    ${l}`, s: '' })
   }
-  return [legend, lines]
+  const gap = [{ t: '', s: '' }]
+  return [...detail, gap, legend, gap, lines]
 }

@@ -11,7 +11,7 @@
  *   agent-kit review back <id> <text…>     send the spec, design or result back to its agent with these words
  *   agent-kit review annotate <id>         the brief in Plannotator, in a new tab of the CEO's workspace
  *   agent-kit review doc                   what runs in that tab (the plugin's `doc` pane)
- *   agent-kit review check <file> [--kind spec|result]   what a spec brief or a result pitch still lacks (exit 1 on a gap)
+ *   agent-kit review check <file> [--kind spec|result|pr]   what a spec brief, a result pitch or an owner-gated PR's memo still lacks (exit 1 on a gap)
  *   agent-kit review notify                the plugin's event hook: a herdr notification per new spec, design or result
  *
  * Machine-wide, not per repo: it reads the work board (herdr-projects) for every repo and needs no
@@ -194,10 +194,10 @@ function status(id, s) {
 }
 
 /** Run `review approve <id>` on its own, so a closed pane or tab does not cut it off. */
-function approveDetached(id, notes = '') {
+function approveDetached(id, notes = '', githubAt = '') {
   mkdirSync(STATE, { recursive: true })
   status(id, { short: 'wait…', line: 'Approving…' })
-  const child = spawn(process.execPath, [KIT, 'review', 'approve', id, ...(notes ? ['--notes', notes] : [])], {
+  const child = spawn(process.execPath, [KIT, 'review', 'approve', id, ...(notes ? ['--notes', notes] : []), ...(githubAt ? ['--github-approved', githubAt] : [])], {
     detached: true,
     stdio: 'ignore',
     env,
@@ -207,12 +207,14 @@ function approveDetached(id, notes = '') {
 
 async function cmdApprove() {
   const notes = option('notes') ?? ''
+  // The pane approved its PR on GitHub at this head a moment ago (a result and its PR are one row there).
+  const githubAt = option('github-approved') ?? ''
   const it = find(args[0])
   // A result whose PR also waits on GitHub is approved there first (the board's merge would fail).
   if (it.kind === 'result' && it.prUrl) {
     try {
       const pr = (await waitingPrs()).items.find((p) => p.url === it.prUrl)
-      if (pr) it.github = pr.key
+      if (pr && !(githubAt && pr.head === githubAt)) it.github = pr.key
     } catch {}
   }
   status(it.id, { short: 'wait…', line: it.kind === 'stuck' ? 'Repairing: stop, then delegate…' : 'Approving…' })
@@ -267,14 +269,14 @@ const printItems = (items, head = true) => {
   }
 }
 
-/** One row of the list as text: kind, product, age, one line, then the key. */
+/** One row of the list as text: its id (KIT-23 #47), kind, product, age, one line. */
 const rowText = (it, now = Date.now()) =>
-  `${(it.kind === 'pr' ? 'GitHub' : it.kind).padEnd(6)}  ${String(it.product ?? it.repo).padEnd(12)}  ${age(it.at, now).padStart(6)}  ${it.line || it.title}  (${it.key})`
+  `${String(it.ref ?? it.key).padEnd(12)}  ${(it.kind === 'pr' ? 'GitHub' : it.kind).padEnd(6)}  ${String(it.product ?? it.repo).padEnd(12)}  ${age(it.at, now).padStart(6)}  ${it.line || it.title}`
 
 async function cmdList() {
   const designs = waitingOrDie()
   const prs = await prsOrDie()
-  const items = merge(designs, prs.items)
+  const items = merge(designs, prs.items, { keyOf: board.repoKey })
   // `designs` keeps its name for scripts that read it: every task kind (spec, design, result, plan, stuck).
   if (flag('json')) return console.log(JSON.stringify({ items, designs, prs: prs.items, errors: prs.errors }, null, 2))
   if (!items.length) console.log(prs.errors.length ? 'Nothing waits for you that could be read.' : 'Nothing waits for you: no spec, design, result or PR.')
@@ -408,25 +410,25 @@ function cmdNotify() {
 
 async function cmdPane() {
   const { runPane } = await import('./lib/review-pane.mjs')
-  await runPane({ waiting, waitingPrs, prStates: (urls) => prStates(gh, urls), board, data, STATE, statusFile, skipsFile, approveDetached, openForReview, sendBack, owner: OWNER, repos: thisPanesRepos() })
+  await runPane({ keyOf: board.repoKey, waiting, waitingPrs, prStates: (urls) => prStates(gh, urls), board, data, STATE, statusFile, skipsFile, approveDetached, openForReview, sendBack, owner: OWNER, repos: thisPanesRepos() })
 }
 
-/** Check a spec brief or a result pitch before the stop. The kind is --kind, else the title line's first word. */
+/** Check a spec brief, a result pitch or an owner-gated PR's memo before the stop. The kind is --kind, else the title line's first word. */
 function cmdCheck() {
   const kind = option('kind')
   const file = args[0]
-  if (!file) die('agent-kit review check <closing-note.md> [--kind spec|result]')
+  if (!file) die('agent-kit review check <closing-note.md> [--kind spec|result|pr]')
   const text = readFile(file)
   if (text === null) die(`${file}: cannot read it`)
   const k = kind || (/^#\s+result\b/im.test(text) ? 'result' : /^#\s+spec\b/im.test(text) ? 'spec' : '')
-  if (!k) die(`${file}: say --kind spec or --kind result (the title starts with neither "# Spec" nor "# Result")`)
+  if (!k) die(`${file}: say --kind spec, --kind result or --kind pr (the title starts with neither "# Spec" nor "# Result")`)
   // Run in the repo's root (or the worktree): a change still under openspec/changes/ is not archived yet.
   const change = changeOf(text)
   const findings = check(k, text, { unarchived: k === 'result' && Boolean(change) && existsSync(join('openspec', 'changes', change)) })
   for (const f of findings) console.log(`${f.level === 'error' ? 'missing' : 'note   '}  ${f.what}`)
   console.log(`summary  ${summaryOf(text).words} of ${SUMMARY_WORDS} words above the hard stop`)
   if (!passes(findings)) process.exit(1)
-  console.log(`ok: the ${k === 'spec' ? 'brief' : 'pitch'} has what the owner needs to decide${findings.length ? ' (notes above)' : ''}.`)
+  console.log(`ok: the ${{ spec: 'brief', result: 'pitch', pr: 'memo' }[k] ?? k} has what the owner needs to decide${findings.length ? ' (notes above)' : ''}.`)
 }
 
 /**

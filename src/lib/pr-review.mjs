@@ -49,6 +49,9 @@ export function ownerLogin(env = {}, configText = '') {
 export const confirmLine = (it, owner) =>
   `Approve ${it.slug ?? it.repo}#${it.number} "${it.title}" at ${String(it.head ?? '').slice(0, 7) || '(head unknown)'} on GitHub as ${owner || '(no owner set)'}? y / n`
 
+/** The first line gh said on a failure (stderr, else stdout), or ''. */
+const firstLine = (r) => String(r?.stderr || r?.stdout || '').trim().split('\n')[0]
+
 /** The environment for gh as the owner: an agent's token (GH_TOKEN, GITHUB_TOKEN) never stands in for his. */
 const without = (env) => Object.fromEntries(Object.entries(env).filter(([k]) => !['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN'].includes(k)))
 
@@ -72,12 +75,19 @@ export function postReview(it, kind, body = '', { run, env = {}, tty = {}, owner
   if (t?.status !== 0 || !token) return { ok: false, error: `no gh login for ${owner} on this machine (gh auth login, then gh auth status)` }
   const as = { ...base, GH_TOKEN: token }
   const who = run(['api', 'user', '--jq', '.login'], as)
-  if (who?.status !== 0) return { ok: false, error: `GitHub did not answer: ${String(who?.stderr ?? '').trim().split('\n')[0]}` }
+  if (who?.status !== 0) return { ok: false, error: `GitHub did not answer: ${firstLine(who) || `gh exited ${who?.status ?? 'without a status'}`}` }
   if (String(who.stdout).trim().toLowerCase() !== owner.toLowerCase()) return { ok: false, error: `that token is ${String(who.stdout).trim()}'s, not ${owner}'s: nothing posted` }
+  // The head he saw is the head he approves: a push since the pane read the PR is not in what he looked at.
+  if (kind === 'approve') {
+    const now = run(['api', `repos/${it.slug}/pulls/${it.number}`, '--jq', '.head.sha'], as)
+    if (now?.status !== 0) return { ok: false, error: `GitHub did not answer: ${firstLine(now) || `gh exited ${now?.status ?? 'without a status'}`}` }
+    const head = String(now.stdout).trim()
+    if (head && head !== it.head) return { ok: false, error: `the head moved since you looked: you saw ${it.head.slice(0, 7)}, GitHub has ${head.slice(0, 7)} now. r reads it again, then a` }
+  }
   const args = ['api', '-X', 'POST', `repos/${it.slug}/pulls/${it.number}/reviews`, '-f', `event=${what.event}`]
   if (it.head) args.push('-f', `commit_id=${it.head}`)
   if (text) args.push('-f', `body=${text}`)
   const r = run(args, as)
-  if (r?.status !== 0) return { ok: false, error: `GitHub refused: ${String(r?.stderr || r?.stdout || '').trim().split('\n')[0]}` }
+  if (r?.status !== 0) return { ok: false, error: `GitHub refused: ${firstLine(r) || `no message (gh exited ${r?.status ?? 'without a status'})`}` }
   return { ok: true, line: `${what.done} ${it.key} on GitHub as ${owner}.` }
 }

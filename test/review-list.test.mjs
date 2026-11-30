@@ -179,24 +179,26 @@ describe('the list: every kind, newest first', () => {
   const task = (over) => ({ id: 'mb/1', key: 'MB-1', repo: 'maelstrom', product: 'tinybreath', kind: 'spec', title: 'feat: bowl', line: 'a singing bowl', at: NOW - 2 * 60 * MIN, msg: '', brief: SPEC_BRIEF, links: allLinks(SPEC_BRIEF), planLink: '', reportLink: '', ...over })
   const prRow = { kind: 'pr', id: `pr:acme/app#88`, key: 'app#88', repo: 'app', title: 'feat(app): refund button', url: PR, links: [{ url: PR, label: 'Pull request' }], why: ['review required'], ci: 'passing', ciFailing: [], sentences: '', at: NOW - 3 * 60 * MIN, brief: '' }
 
-  it('merges tasks and PRs newest first; a PR that is a result’s PR says so on both rows', () => {
+  it('merges tasks and PRs newest first; a result and its PR are one row', () => {
     const result = task({ id: 'mb/2', key: 'MB-2', kind: 'result', line: 'the bowl ships', at: NOW - 5 * MIN, prUrl: PR })
     const design = task({ id: 'mb/3', key: 'MB-3', kind: 'design', line: 'two variants', at: NOW - 30 * MIN })
     const all = merge([task(), design, result], [prRow])
-    assert.deepEqual(all.map((i) => i.key), ['MB-2', 'MB-3', 'MB-1', 'app#88'])
+    assert.deepEqual(all.map((i) => i.key), ['MB-2', 'MB-3', 'MB-1'], 'the PR is folded into its result')
     assert.equal(all[0].github, 'app#88')
-    assert.equal(all[3].result, 'MB-2')
-    assert.equal(all[3].product, 'app', 'a PR row is its repo')
-    assert.equal(all[3].line, 'feat(app): refund button')
+    assert.equal(all[0].pr.key, 'app#88')
+    const alone = merge([task(), design], [prRow])
+    assert.equal(alone.at(-1).key, 'app#88', 'a PR with no result in the list keeps its own row')
+    assert.equal(alone.at(-1).product, 'app', 'a PR row is its repo')
+    assert.equal(alone.at(-1).line, 'feat(app): refund button')
   })
 
   it('each row: kind, product, age, one line', () => {
     const all = merge([task(), task({ id: 'mb/2', key: 'MB-2', kind: 'result', line: 'the bowl ships', at: NOW - 5 * MIN })], [prRow])
     const t = render({ items: all, sel: 0, now: NOW }, 80, 40).map((l) => l.t).join('\n')
     assert.match(t, /Review list · 3 waiting \(1 on GitHub\)/)
-    assert.match(t, /▸ \? result tinybreath +5m  the bowl ships/)
-    assert.match(t, /  \? spec   tinybreath +2h  a singing bowl/)
-    assert.match(t, /  [?◐✗] GitHub app +3h  feat\(app\): refund button/)
+    assert.match(t, /▸ \? MB-2 result tinybreath +5m  the bowl ships/)
+    assert.match(t, /  \? MB-1 spec   tinybreath +2h  a singing bowl/)
+    assert.match(t, /  [?◐✗] {6}GitHub app +3h  feat\(app\): refund button/)
   })
 
   it('a result: the approve key merges, and the question says what that means', () => {
@@ -229,9 +231,9 @@ describe('the list: every kind, newest first', () => {
   }
 
   it('a result whose PR also waits on GitHub says both are needed', () => {
-    const r = task({ kind: 'result', github: 'app#88' })
-    const t = render({ items: [r], sel: 0, now: NOW }, 120, 40).map((l) => l.t).join('\n')
-    assert.match(t, /also waits for your approval on GitHub \(app#88\): approve the PR there first/)
+    const r = task({ kind: 'result', github: 'app#88', pr: { ...prRow, head: 'abcdef1234' } })
+    const t = render({ items: [r], sel: 0, now: NOW }, 120, 40).map((l) => l.t).join('\n').replace(/\s+/g, ' ')
+    assert.match(t, /Its PR app#88 also needs your approval on GitHub \(review required; CI green\)\. a approves both: the PR on GitHub as you, at abcdef1, then the board merges it\./)
   })
 })
 
@@ -364,8 +366,8 @@ describe('agent-kit review with a spec and a result (the CLI against a fake boar
     const { run } = setup(t)
     const r = run('list')
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.stdout, /^spec {4}tinybreath +\d+m {2}a singing bowl {2}\(MB-1\)$/m)
-    assert.match(r.stdout, /^result {2}tinybreath +\d+m {2}the singing bowl ships {2}\(MB-2\)$/m)
+    assert.match(r.stdout, /^MB-1 {10}spec {4}tinybreath +\d+m {2}a singing bowl$/m)
+    assert.match(r.stdout, /^MB-2 #88 {6}result {2}tinybreath +\d+m {2}the singing bowl ships$/m)
     assert.match(r.stdout, new RegExp(`video: Video, the changed flow: ${VIDEO.replace(/[.]/g, '\\.')}`))
   })
 

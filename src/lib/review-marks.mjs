@@ -4,6 +4,8 @@
  * colour each state takes). Where a row's state means what a board state means, it takes that state's mark:
  *
  *   ?  red     needs your decision          the board's "asks you" (a task blocked on a question)
+ *   ?  red     approve again: head moved    a PR he approved at an older commit; the push since is not one the
+ *                                          carry rule keeps (KIT-21), so GitHub's "approved" does not pass the gate
  *   ◇  check   approved by you, waits       the board's own step (it checks, waits for GitHub's checks, merges)
  *   ↺  yellow  changes requested / sent back  back with its agent; yellow is the board's "an agent works"
  *   ✗  red     CI failing, or went wrong    the board's "went wrong"
@@ -20,6 +22,7 @@ import { fgbgLight, herdrConfig, readConfig, resolve, sgr } from './board-theme.
 /** Each state: its mark, the board's ink for it, and what the legend says. In the legend's order. */
 export const MARKS = {
   decide: { mark: '?', ink: 'red', says: 'needs your decision: approve, or send back' },
+  again: { mark: '?', ink: 'red', says: 'approve again: head moved since your approval (the merge gate does not count it)' },
   approved: { mark: '◇', ink: 'check', says: 'approved by you: the board builds it, waits for CI or merges' },
   back: { mark: '↺', ink: 'yellow', says: 'changes requested or sent back: with its agent again' },
   failing: { mark: '✗', ink: 'red', says: 'CI failing, or went wrong' },
@@ -40,6 +43,9 @@ const BACK = new Set(['back', 'chngs'])
 export function stateOf(it = {}, st = null) {
   if (it.done) return 'done'
   if (it.left) return 'approved'
+  st = current(it, st)
+  // A refused re-approve leaves it as it was: his to approve again.
+  if (it.headMoved && (!st || st.ok === false)) return 'again'
   const short = st?.short ?? ''
   if (short === 'fail') return 'failing'
   if (BACK.has(short)) return 'back'
@@ -50,6 +56,16 @@ export function stateOf(it = {}, st = null) {
   // The board opens every PR as a draft, and his yes counts on one: only a draft whose agent still works is not his yet.
   if (it.draft && it.agentWorking) return 'draft'
   return 'decide'
+}
+
+/**
+ * The pane's status for a row, when it still speaks of the row as it is: a PR's counts only at the head it was made
+ * at (a push since makes it an earlier round's), and one saved without a head counts until GitHub says the head moved
+ * past his approval. Answers st or null.
+ */
+export function current(it = {}, st = null) {
+  if (!st || it.kind !== 'pr') return st
+  return (st.head ? st.head !== it.head : it.headMoved) ? null : st
 }
 
 /** The mark of a row: { state, mark, ink }. */

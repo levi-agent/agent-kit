@@ -222,6 +222,7 @@ export default class ReviewList extends View {
         return h_flex().id(`rl-row-${i}`).h(ROW).flex_none().px(12).gap(10).items_center().cursor_pointer()
           .bg(on ? t.selected : t.surface).hover((s) => s.bg(on ? t.selected : t.hover))
           .on_click((_e, cx) => { this.sel = i; this.asking = null; this.status = ""; this.handle.focus(); cx.notify(); })
+          .child(div().w(104).flex_none().text_color(t.foreground).truncate().child(r.id))
           .child(div().w(54).flex_none().font_semibold().text_color(x.kind === "pr" ? t.muted : t.accent).child(r.kind))
           .child(div().w(96).flex_none().text_color(t.muted).truncate().child(r.product))
           .child(div().w(52).flex_none().text_color(t.dim).child(r.age))
@@ -235,9 +236,9 @@ export default class ReviewList extends View {
 
     const detail = it
       ? v_flex().flex_1().min_h(0).overflow_y_scrollbar().px(12).py(8).gap(4).border_t_1().border_color(t.border)
-        .child(div().font_semibold().text_color(t.foreground).child(`${it.key} · ${row(it, now).product}${it.repo && it.repo !== it.product ? ` (${it.repo})` : ""} · ${row(it, now).kind}, ${row(it, now).age} ago`))
+        .child(div().font_semibold().text_color(t.foreground).child(`${it.ref || it.key} · ${row(it, now).product}${it.repo && it.repo !== it.product ? ` (${it.repo})` : ""} · ${row(it, now).kind}, ${row(it, now).age} ago`))
         .child(line(it.title ?? "", t.muted))
-        .when(summaryLines(it).length > 0, (el) => el.child(div().pt(4).text_size(11.5).text_color(t.dim).child("Summary")))
+        .when(summaryLines(it).length > 0, (el) => el.child(div().pt(4).text_size(11.5).text_color(t.dim).child(it.kind === "pr" ? "Your decision" : "Summary")))
         .children(summaryLines(it).map((l) => div().text_color(l.heading ? t.dim : t.foreground).when(l.heading, (el) => el.pt(2).font_semibold()).child(l.text)))
         .when(links(it).length > 0, (el) => el.child(div().pt(4).text_size(11.5).text_color(t.dim).child("Links")))
         .children(links(it).map((l, n) =>

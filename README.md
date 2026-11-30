@@ -310,6 +310,7 @@ terminal's background. None with `NO_COLOR`.
 | Mark | Colour | The row |
 |---|---|---|
 | `?` | red | needs your decision (the board's "asks you") |
+| `?` | red | approve again: head moved. A PR you approved at an older commit, and what came since is not a base-branch merge the carry rule keeps, so the merge gate does not count it (the detail names both commits) |
 | `◇` | grey | approved by you here: the board builds it, waits for CI or merges (the board's own step) |
 | `↺` | amber | changes requested or sent back: with its agent again |
 | `✗` | red | CI failing, or went wrong (a build that never started) |
@@ -317,8 +318,21 @@ terminal's background. None with `NO_COLOR`.
 | `○` | dim grey (the board's readable to-do grey) | a draft PR whose agent still works on it (the board's "to do") |
 | `✓` | teal | merged or done |
 
+A pane status counts for a PR only at the head it was made at: once the PR moves past it, the row is yours to decide
+again (`? approve again`), never `◇`. `?` puts the marks, a word each, in the footer, and
+keeps the selected row's detail on screen, also on a short pane: what each mark says in full and the keys follow the
+detail, J/K and PgDn/PgUp scroll there, `?` or Esc closes.
+
 A row approved from the pane that then leaves the list stays, dimmed, for 30 minutes: `◇` until it is merged (GitHub
 says so, asked at most every minute, or the board has its task done), then `✓`. Every mark is one column wide, no emoji.
+
+Then comes **the row's id**, in a column of one width: the board task as its key says it (`KIT-23`,
+`MB-655`, from `herdr-projects show --repo <name>`'s `repo.key`) and the PR number when there is one (`KIT-23 #47`;
+a PR with no board task: `#1646`). **A task's result and its PR are one row**, the result's: its detail says
+why the PR needs you on GitHub, and `a` asks once, then approves the PR on GitHub as you at the head shown and,
+only when GitHub took it, the result on the board (which merges it); `c` comments on the PR, `b` sends the result
+back. A refusal from GitHub stops it there, with the reason. The herdr app mod shows the same row, but it cannot
+post to GitHub: there the PR is approved on GitHub first.
 
 Then come the kind, the product (a `Product: <name>` line in the brief or the task's
 description, else the repo), the age and one line (the report's message after `Spec ready for review:`,
@@ -479,7 +493,10 @@ board opens every PR as a draft; GitHub takes his approval on a draft all the sa
   a merge of the base branch that leaves the PR's diff as approved keeps it ([`docs/merge-gate.md`](docs/merge-gate.md)).
 - `c` opens a one-line field and posts it as a review comment; `b` the same as "request changes".
 - The footer says what GitHub answered (`Approved app#88 on GitHub as <login>.`, or why not), and the PRs are
-  read again, so an approved row leaves the list.
+  read again, so an approved row leaves the list. A refusal always says why, in the footer and on the row's
+  detail: no owner set on this machine, no gh login for him, the token is someone else's, the head moved since
+  you looked (GitHub is asked for the head just before the approve), GitHub's own error text. A confirm answered
+  with anything but `y` says which key it got (`app#88: not approved: you pressed Enter; only y approves`).
 - `⏎` copies the URL, `1`, `o` or `p` open it in the browser.
 
 **His account, per machine.** `AGENT_KIT_REVIEW_OWNER`, else `{"owner": "<login>"}` in
@@ -508,18 +525,24 @@ unset, so an agent's token never stands in), and GitHub is asked whose token it 
   GitHub's review history shows who posted what (the pane's reviews carry the head commit it showed).
 
 ```
- app#88 · app · open 3h
+ app#88 · app · open 3h · approve on GitHub
  feat(app): refund button
+ ? needs your decision: approve, or send back
+ Your decision
+ Ask
+ Approve: customers can refund an order themselves.
+ Decide
+ 1. Refunds up to 50 EUR without you? Recommended: yes. Or: every
+ refund asks you. One-way door: money.
+ Cost and risk
+ 1 agent day. Risk: a refund twice. Undo: revert the PR.
+ Approve it on GitHub: a approves it here as you (it asks first), c
+ comments, b requests changes; ⏎ copies its link, o opens it.
  Pull request
  https://github.com/<owner>/app/pull/88
  Why it needs you
   - gate path: scripts/stripe-prices.mjs
-  - new dependency: zod
  CI green
- What to decide
- Adds a refund button. Money could go out twice. Revert the PR.
- Approve it on GitHub: a approves it here as you (it asks first), c
- comments, b requests changes; ⏎ copies its link, o opens it.
 ```
 
 **What waits.** An open PR that is not by one of the repo's own code owners (so any agent account, not
@@ -543,10 +566,13 @@ that merges on green CI and the board review alone never shows up.
 
 **What each row shows.** The full PR URL (never shortened: its own line, broken hard only when the pane is
 narrower, a terminal hyperlink either way), the title, the repo, how long it has been open, why it needs him,
-the CI state (green, running, failing with the failing checks' names, none), and the gate-reviewer's three
-sentences when there are any. Those are read from the PR body, then from the task's closing note: a
-`for <owner>:` line (the `for …:` line of a `GATE ADVICE` verdict, or three sentences after `for you:`
-and the like) and what follows it up to the blank line.
+the CI state (green, running, failing with the failing checks' names, none), and, first, **your decision**:
+- the decision memo at the top of the PR body (rules/decision-memo.md, "Owner-gated PRs"), else the one in its
+  task's closing note: the summary above the hard stop, when it has an `## Ask` or `## Decide`;
+- else the gate-reviewer's three sentences (what changes, what could go wrong, how to undo), read from the PR
+  body, then from the task's closing note: a `for <owner>:` line (the `for …:` line of a `GATE ADVICE`
+  verdict, or three sentences after `for you:` and the like) and what follows it up to the blank line;
+- else, plainly, `No memo: ask the CEO.` The pane does not guess the decision from the diff.
 
 **Drafts.** The board opens every PR as a draft, so a draft that waits for him is listed like any other
 PR, "approve on GitHub", with "GitHub shows it as a draft; approve it all the same". When the board's task

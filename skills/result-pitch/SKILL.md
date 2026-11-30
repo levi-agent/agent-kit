@@ -20,6 +20,10 @@ Yes for a task that had a spec, and for any PR that changes what a user sees. No
 page, content and chores: those merge on CI and the board review (`rules/result-review.md` §1). Not
 sure: if a user would notice it, it needs one.
 
+A PR that needs no pitch but waits for his approval on GitHub (a CODEOWNERS path, a new runtime dependency)
+still opens with a decision memo: `rules/decision-memo.md` §3a, at the top of the closing note, checked with
+`agent-kit review check <closing-note.md> --kind pr`. Without it his pane says "No memo: ask the CEO".
+
 Start when the work is built and the repo's checks pass on the branch. There is no PR yet, and you do
 not open one: on the work board, the board opens the PR after your turn ends, then runs its reviewer,
 and only then shows the task as **ready to approve**. The review list makes the result row from that
@@ -113,7 +117,8 @@ on the whole pitch (no em dashes; the drafts too), then:
 node vendor/agent-kit/bin/agent-kit.mjs review check <closing-note.md> --kind result   # exit 0 to stop
 ```
 
-The closing note is what the board puts at the top of the PR body, so GitHub shows the pitch too.
+The closing note is what the board puts at the top of the PR body, so GitHub shows the pitch too, and the
+Waiting-for-you pane shows its summary first on the PR's row when the PR also waits for his approval on GitHub.
 
 ## 6. Archive, then end the turn
 

@@ -24,8 +24,10 @@ it cannot place (an id built at run time or fed through `xargs`).
 
 GitHub approval stays required only where it is required today: a path of the repo's `CODEOWNERS` and
 a new runtime dependency (the repo's merge-gate rule, for example Maelstrom's `docs/merge-gate.md`).
-Such a PR shows twice in the review list: the result (approve with a key) and the GitHub row (approve
-on GitHub). Both are needed. Nothing else needs his GitHub approval.
+Such a PR and its result are one row in the review list (`KIT-23 #47`): `a` there approves the PR on GitHub
+as him, then the result on the board, which merges it. Both approvals are needed; one key gives them. Nothing
+else needs his GitHub approval. Every such PR, with a pitch or without one (a fix), opens its body with a
+decision memo ([`decision-memo.md`](decision-memo.md) §3a), and its row shows it first.
 
 ## 2. What the agent makes (the `result-pitch` skill)
 

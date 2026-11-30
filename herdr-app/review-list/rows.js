@@ -32,7 +32,7 @@ export function age(at, now = Date.now()) {
 
 /** One row: kind, product, age, one line. */
 export function row(it, now = Date.now()) {
-  return { kind: KIND[it.kind] ?? it.kind, product: String(it.product ?? it.repo ?? ""), age: age(it.at, now), line: String(it.line || it.title || "") };
+  return { id: String(it.ref || it.key || ""), kind: KIND[it.kind] ?? it.kind, product: String(it.product ?? it.repo ?? ""), age: age(it.at, now), line: String(it.line || it.title || "") };
 }
 
 /** The header: how many wait, and how many of them on GitHub. */
@@ -66,14 +66,18 @@ export function linkName(l) {
 
 /**
  * The decision memo's summary (rules/decision-memo.md) as the detail's first lines: a section name as a heading,
- * every other line as text, Markdown bold dropped. None for a PR row or a brief without a hard stop.
+ * every other line as text, Markdown bold dropped. None for a brief without a hard stop. A PR row always has some:
+ * its memo, else the gate reviewer's sentences, else "No memo: ask the CEO." (rules/decision-memo.md §3a).
  */
 export function summaryLines(it) {
-  if (!it || it.kind === "pr" || !it.summary) return [];
-  return String(it.summary).split("\n").filter((l) => l.trim()).map((l) => {
+  if (it?.kind === "pr" && !it.summary) return it.sentences ? [{ text: "The gate reviewer", heading: true }, { text: it.sentences, heading: false }] : [{ text: "No memo: ask the CEO.", heading: false }];
+  if (!it || !it.summary) return [];
+  // A PR with a memo and the gate reviewer's sentences: the memo, then the sentences, as the terminal pane shows them.
+  const second = it.kind === "pr" && it.sentences ? [{ text: "The gate reviewer", heading: true }, { text: it.sentences, heading: false }] : [];
+  return [...String(it.summary).split("\n").filter((l) => l.trim()).map((l) => {
     const h = /^##\s+(.*)$/.exec(l);
     return h ? { text: h[1], heading: true } : { text: l.replace(/\*\*/g, ""), heading: false };
-  });
+  }), ...second];
 }
 
 /** What the detail says under the links: the brief, the change, gaps and the other row. */
@@ -86,7 +90,7 @@ export function notes(it) {
   }
   const gaps = (it.findings ?? []).filter((f) => f.level === "error").map((f) => f.what);
   if (gaps.length) out.push({ text: `Not complete: ${gaps.join("; ")}.`, level: "warn" });
-  if (it.github) out.push({ text: `Its PR also waits for your approval on GitHub (${it.github}): approve the PR there first, then the result here (the board merges it).`, level: "warn" });
+  if (it.github) out.push({ text: `Its PR ${it.github} also needs your approval on GitHub. In the review pane (prefix+y) a approves both; here, approve the PR on GitHub first, then the result (the board merges it).`, level: "warn" });
   if (it.ready) out.push({ text: `Ready to approve on the board${it.boardSays ? `: ${it.boardSays}` : ""}.`, level: "dim" });
   else if (it.lost) out.push({ text: `The board marked it an error after it was ready to approve (${it.boardSays || "no message"}). a puts it back on the board's finish line: it returns as ready to approve, and nothing merges before your next a.`, level: "warn" });
   else if (it.specEnded) out.push({ text: "Its agent ended its turn instead of stopping, so the board opened a PR for the spec alone. a tells it to build (nothing merges), b sends the spec back.", level: "warn" });

@@ -18,6 +18,9 @@ export const SUMMARY = ['Ask', 'What it earns', 'Decide', 'Cost and risk', 'If y
 export const SECTIONS = {
   spec: [...SUMMARY, 'Decided for you', 'See it'],
   result: [...SUMMARY, 'Decided for you', 'See it', 'Distribution'],
+  // A PR that waits for his approval on GitHub (a CODEOWNERS path, a new dependency, a repo that needs him): the
+  // summary on top of its body, then the hard stop; below it the PR's own Benefit and Review focus.
+  pr: [...SUMMARY],
 }
 
 /** The summary's word limit: about two minutes on a phone, read between other work. */
@@ -181,9 +184,10 @@ export function check(kind, text = '', { unarchived = false } = {}) {
   const out = []
   const err = (what) => out.push({ level: 'error', what })
   const warn = (what) => out.push({ level: 'warn', what })
-  if (!SECTIONS[kind]) return [{ level: 'error', what: `unknown kind "${kind}" (spec or result)` }]
+  if (!SECTIONS[kind]) return [{ level: 'error', what: `unknown kind "${kind}" (spec, result or pr)` }]
   if (!t.trim()) return [{ level: 'error', what: 'the text is empty' }]
-  if (!/^#\s+\S/m.test(t)) err('no title line (`# Spec: …` or `# Result: …`)')
+  // A PR body has its title on GitHub; a closing note that becomes one may still have its own.
+  if (kind !== 'pr' && !/^#\s+\S/m.test(t)) err('no title line (`# Spec: …` or `# Result: …`)')
   for (const name of SECTIONS[kind]) {
     const body = section(t, name)
     if (body === null) err(`no "## ${name}" section`)
@@ -244,6 +248,12 @@ export function check(kind, text = '', { unarchived = false } = {}) {
   if (kind === 'spec') {
     if (!/openspec\/changes\/[a-z0-9][a-z0-9._-]*/i.test(t)) err('no `Change: openspec/changes/<name>` line')
     if (see && !links.some((l) => l.type === 'artifact') && !NO_SCREENS.test(see)) err('no design artifact link (or "No screen changes." on a line of its own under See it)')
+  }
+  if (kind === 'pr') {
+    // The gate reviewer's three sentences, in the memo: what changes (Ask, What it earns), what could go wrong and
+    // how to undo it (Cost and risk).
+    if (ask && !/\b(?:approve|hold|wait|merge|don't|do not)\b/i.test(ask)) err('the ask does not say approve, hold or merge')
+    if (cost && !UNDO.test(cost)) err('Cost and risk does not say how to undo it')
   }
   if (kind === 'result') {
     if (ask && !SHIP.test(ask)) err('the ask does not say ship, hold or cut')

@@ -101,13 +101,55 @@ guardrail, the memo names it as a one-way door:
 7. **No log of the agent's decisions.** Decided for you lives in a closing note; after the merge nothing
    collects it, so a later agent cannot see what was decided and why.
 
+## 3a. Owner-gated PRs
+
+A third point puts him in the loop: a PR that waits for **his approval on GitHub**, because it changes a CODEOWNERS
+path of his, adds a runtime dependency, or sits in a repo that needs his review (the merge gate,
+`docs/merge-gate.md`). That holds for a fix too, with no spec and no screen change. Such a PR gets the same
+memo, **at the top of its body**, above everything else:
+
+- The five summary sections and the hard stop of §1, at most 300 words. They carry the gate reviewer's three
+  sentences: what changes (Ask, What it earns), what could go wrong and how to undo it (Cost and risk).
+- Below the stop: the PR's own `## Benefit` and `## Review focus` (the `pr` skill), then the detail.
+- On the work board the closing note becomes the top of the PR body, so the memo goes at the top of the closing
+  note, whatever the note's kind; a result pitch already is one.
+- Check it with `agent-kit review check <file> --kind pr` (or the `pr` skill's
+  `pr-body-check.mjs <body.md> --owner-gated` in a repo without the kit).
+
+The Waiting-for-you pane shows that memo first on the PR's row, above its link. With no memo it shows the gate
+reviewer's sentences; with neither it says `No memo: ask the CEO.`, so a missing memo is seen, not guessed at.
+
+```markdown
+## Ask
+Approve: the merge gate keeps your approval when main is merged into a waiting PR.
+
+## What it earns
+You approve a PR once, not again after every merge of main.
+
+## Decide
+Nothing to decide.
+
+## Cost and risk
+1 agent hour, $0 a month. Risk: an approval kept across a merge that changed the PR's lines; the check refuses
+that case. Undo: revert the PR.
+
+## If you say nothing
+It waits; every main merge asks you to approve again.
+
+---
+
+## Benefit
+…
+```
+
 ## 4. The check
 
 ```bash
 node vendor/agent-kit/bin/agent-kit.mjs review check <closing-note.md> --kind spec   # or --kind result
 ```
 
-It fails (exit 1) when a summary section is missing or empty, when there is no hard stop, when the summary
+`--kind pr` checks an owner-gated PR's memo (§3a): no title line needed, the ask says approve, hold or merge, and
+Cost and risk says how to undo it. For all kinds, it fails (exit 1) when a summary section is missing or empty, when there is no hard stop, when the summary
 is over 300 words or the ask over 35, when a decision has no recommendation or no door, when Cost and risk
 has no number (B: no undo), when the summary's sections are out of order or below the stop, when a technical
 detail (code, a path, a command, an identifier) stands above the decisions, when a one-way door is under

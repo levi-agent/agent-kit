@@ -81,9 +81,17 @@ in `references/description.md` and `references/example.md`; the evidence is in
 `references/research.md`.
 
 Write the body to a temp file, run `node scripts/pr-body-check.mjs <file>` (from this skill's
-folder), fix what it flags, pass the file with `--body-file`, delete it afterwards. A `.github/`
+folder; add `--owner-gated` for a PR that waits for the owner on GitHub), fix what it flags, pass the file with `--body-file`, delete it afterwards. A `.github/`
 PR template gets filled in with these two sections first, not replaced. If the harness appends a
 trailer (a "Generated with" line, a session link), keep it.
+
+**A decision memo first**, when the PR waits for the owner's approval on GitHub: it changes a CODEOWNERS path
+of his, adds a runtime dependency, or the repo needs his review (`docs/merge-gate.md`; a fix too). The body
+opens with the memo of the kit's `rules/decision-memo.md` §3a: `## Ask`, `## What it earns`, `## Decide`,
+`## Cost and risk` (with the undo), `## If you say nothing`, at most 300 words, then a line `---`, then
+Benefit and Review focus. His pane shows that memo on the PR's row; without it he reads "No memo: ask the CEO".
+Check with `node scripts/pr-body-check.mjs <file> --owner-gated`. On the work board the closing note
+becomes the top of the PR body: put the memo at the top of the closing note.
 
 **A result pitch first**, when the PR needs the owner's result approval (specced work, or a change a
 user sees; the `result-pitch` skill): the pitch opens the body, then Review focus. Its video and

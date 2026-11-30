@@ -63,7 +63,8 @@ describe('review list mod: the rows', () => {
   })
 
   it('shows kind, product, age and one line, the same as the herdr pane', () => {
-    assert.deepEqual(row(result, NOW), { kind: 'result', product: 'tinybreath', age: '12m', line: 'a singing bowl ends the session' })
+    assert.deepEqual(row({ ...result, ref: 'MB-2 #88' }, NOW).id, 'MB-2 #88', 'the id column: the board task and its PR')
+    assert.deepEqual(row(result, NOW), { id: result.key, kind: 'result', product: 'tinybreath', age: '12m', line: 'a singing bowl ends the session' })
     assert.equal(row(pr, NOW).kind, 'GitHub')
     assert.equal(age(NOW - 125 * 60 * 1000, NOW), '2h 5m')
     assert.equal(age(NOW - 3 * 86400 * 1000, NOW), '3d')
@@ -85,7 +86,7 @@ describe('review list mod: the rows', () => {
     assert.equal(n[0].level, 'warn')
     assert.match(n[0].text, /^Not complete: no phone screenshot/)
     assert.doesNotMatch(n[0].text, /em dash/)
-    assert.ok(n.some((x) => /approve the PR there first, then the result here/.test(x.text)))
+    assert.ok(n.some((x) => /Its PR maelstrom#612 also needs your approval on GitHub. In the review pane \(prefix\+y\) a approves both; here, approve the PR on GitHub first, then the result/.test(x.text)))
     assert.ok(notes({ ...result, ready: true, boardSays: 'Review passed' }).some((x) => x.text === 'Ready to approve on the board: Review passed.'))
     assert.ok(notes({ ...result, lost: true, boardSays: 'Conversation compacted' }).some((x) => x.level === 'warn' && /error after it was ready to approve/.test(x.text)))
     assert.match(confirmText({ ...result, lost: true }), /back on the board's finish line/)
@@ -273,7 +274,11 @@ describe('the summary on the detail', () => {
       { text: 'Decide', heading: true },
       { text: '1. One bowl?', heading: false },
     ])
-    assert.deepEqual(summaryLines({ kind: 'pr', summary: 'x' }), [])
+    // A PR row always says what to decide: its memo, the gate reviewer's sentences, or that there is none.
+    assert.deepEqual(summaryLines({ kind: 'pr', summary: '## Ask\nApprove it.' }), [{ text: 'Ask', heading: true }, { text: 'Approve it.', heading: false }])
+    assert.deepEqual(summaryLines({ kind: 'pr', summary: '', sentences: 'Adds X. Y could break. Revert.' }), [{ text: 'The gate reviewer', heading: true }, { text: 'Adds X. Y could break. Revert.', heading: false }])
+    assert.deepEqual(summaryLines({ kind: 'pr', summary: '' }), [{ text: 'No memo: ask the CEO.', heading: false }])
+    assert.deepEqual(summaryLines({ kind: 'pr', summary: '## Ask\nApprove it.', sentences: 'Adds X.' }).slice(-2), [{ text: 'The gate reviewer', heading: true }, { text: 'Adds X.', heading: false }], 'both: the memo, then the sentences')
     assert.deepEqual(summaryLines({ kind: 'spec', summary: '' }), [])
   })
   it('main.js draws the summary above the links', () => {

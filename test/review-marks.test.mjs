@@ -16,6 +16,7 @@ describe('row state → mark', () => {
     // moon, which on the board says an agent works.
     assert.deepEqual(Object.fromEntries(Object.entries(MARKS).map(([k, m]) => [k, `${m.mark} ${m.ink}`])), {
       decide: '? red',
+      again: '? red',
       approved: '◇ check',
       back: '↺ yellow',
       failing: '✗ red',
@@ -35,7 +36,10 @@ describe('row state → mark', () => {
       const wide = [[0x1100, 0x115f], [0x2e80, 0xa4cf], [0xac00, 0xd7a3], [0xf900, 0xfaff], [0xfe30, 0xfe4f], [0xff00, 0xff60], [0xffe0, 0xffe6]]
       assert.ok(!wide.some(([lo, hi]) => c >= lo && c <= hi), `${mark} is not in a wide block`)
     }
-    assert.equal(new Set(Object.values(MARKS).map((m) => m.mark)).size, Object.keys(MARKS).length, 'each state its own mark')
+    // "approve again" is a decision of his like any other: it shares ?, and says why in words.
+    assert.equal(MARKS.again.mark, MARKS.decide.mark)
+    const own = Object.entries(MARKS).filter(([k]) => k !== 'again').map(([, m]) => m.mark)
+    assert.equal(new Set(own).size, own.length, 'each other state its own mark')
   })
 
   it('a row waiting for him: ?', () => {

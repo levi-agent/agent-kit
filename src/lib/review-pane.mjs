@@ -8,7 +8,7 @@ import { mkdirSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { postReview } from './pr-review.mjs'
 import { ASK_COLOURS, readAnswers } from './board-theme.mjs'
-import { keepLeft, loadInks, prUrlOf } from './review-marks.mjs'
+import { current, keepLeft, loadInks, prUrlOf } from './review-marks.mjs'
 import { byRepo, forRepos, merge, newestFirst, render } from './review.mjs'
 
 const ESC = '\x1b'
@@ -68,8 +68,11 @@ export function takeInput(pending = '', chunk = '', awaiting = false) {
 export function onKey(s, key, act, page = 10) {
   const it = s.items[s.sel]
   const say = (status, style = 'ok') => Object.assign(s, { status, statusStyle: style })
+  // While the legend is open the detail stays: the scroll keys scroll it, ? or Esc closes; any other key closes too.
   if (s.mode === 'help') {
-    s.mode = 'list'
+    if (key === 'J' || key === 'pgdn' || key === ' ') s.scroll += key === 'J' ? 3 : page
+    else if (key === 'K' || key === 'pgup') s.scroll = Math.max(0, s.scroll - (key === 'K' ? 3 : page))
+    else s.mode = 'list'
     return
   }
   // A confirm or a field acts on the row it was opened on (s.target), never on whatever a refresh put under the
@@ -85,10 +88,17 @@ export function onKey(s, key, act, page = 10) {
       const r = act.prReview(it, 'approve', '')
       return r.ok ? say(r.line) : say(`${it.key}: not approved: ${r.error}`, 'warn')
     }
+    // A result whose PR needs his GitHub approval: that approval first, as him; only then the board's approve.
+    if ((key === 'y' || key === 'Y') && it?.kind === 'result' && it.pr && !it.lost) {
+      const r = act.prReview(it.pr, 'approve', '')
+      if (!r.ok) return say(`${it.ref || it.key}: not approved: ${r.error}`, 'warn')
+      act.approve(it, { githubAt: it.pr.head })
+      return say(`${r.line} ${it.ref || it.key}: approving, the board merges it…`)
+    }
     if (key === 'y' || key === 'Y') {
       act.approve(it)
       say(`${it.key}: approving…`)
-    } else say('Not approved.', 'dim')
+    } else say(`${it?.key ?? s.targetKey ?? 'It'}: not approved: ${declined(key)}`, 'dim')
     return
   }
   if (s.mode === 'input') {
@@ -100,9 +110,9 @@ export function onKey(s, key, act, page = 10) {
       s.input = ''
       s.target = null
       if (!text) return say('Nothing sent.', 'dim')
-      if (it?.kind === 'pr') {
+      if (it?.kind === 'pr' || (it?.pr && s.inputFor === 'comment')) {
         const kind = s.inputFor === 'comment' ? 'comment' : 'changes'
-        const r = act.prReview(it, kind, text)
+        const r = act.prReview(it.kind === 'pr' ? it : it.pr, kind, text)
         return r.ok ? say(r.line) : say(`${it.key}: not posted: ${r.error}`, 'warn')
       }
       const r = act.back(it, text)
@@ -193,6 +203,11 @@ export function onKey(s, key, act, page = 10) {
     }
     if (key === 'f') return say('f repairs a task approved but not building.', 'dim')
   }
+  // A result with its PR: c comments on the PR on GitHub; b sends the result back to its agent.
+  if (key === 'c' && it.pr) {
+    Object.assign(s, { mode: 'input', input: '', inputFor: 'comment', target: it.id, targetKey: it.key })
+    return
+  }
   if (key === 'c') return say('c comments on a GitHub PR; b sends this back to its agent.', 'dim')
   if (key === 'p') {
     const r = act.review(it)
@@ -233,6 +248,13 @@ export function onKey(s, key, act, page = 10) {
   }
 }
 
+/** Why a confirm ended without a yes, in the words of the key he pressed: never a bare "Not approved." */
+export function declined(key = '') {
+  if (key === 'n' || key === 'N') return 'you answered n.'
+  const name = { esc: 'Esc', enter: 'Enter', ' ': 'space', backspace: 'Backspace', 'ctrl-c': 'Ctrl-C', up: '↑', down: '↓', pgup: 'PgUp', pgdn: 'PgDn' }[key] ?? key
+  return `you pressed ${name}; only y approves (a asks again).`
+}
+
 /** The row a confirm or a field was opened on, if it is still in the list (an older state without a target: the selected row). */
 export const targetOf = (s) => (s.target ? s.items.find((x) => x.id === s.target) ?? null : s.items[s.sel] ?? null)
 
@@ -255,6 +277,17 @@ export const osc52 = (text) => `${ESC}]52;c;${Buffer.from(String(text), 'utf8').
 export function paint(line, inks = {}) {
   const style = STYLE[line.s] ?? ''
   let text = line.url ? `${ESC}]8;;${line.url}${ESC}\\${line.t}${ESC}]8;;${ESC}\\` : line.t
+  // Several marks on one line (the legend in the footer): each its own ink.
+  if (line.marks?.length && !line.url) {
+    let out = ''
+    let from = 0
+    for (const m of [...line.marks].sort((a, b) => a.at - b.at)) {
+      if (m.at >= line.t.length) break
+      out += `${line.t.slice(from, m.at)}${ESC}[0m${inks[m.ink] ?? ''}${line.t[m.at]}${ESC}[0m${style}`
+      from = m.at + 1
+    }
+    text = out + line.t.slice(from)
+  }
   const m = line.mark
   if (m && !line.url && line.t.length > m.at) {
     const ch = line.t[m.at]
@@ -276,7 +309,7 @@ const writeJson = (p, v) => {
 }
 
 /** Run the pane until q. deps come from src/review.mjs. waitingPrs() is async: { items, errors }. */
-export async function runPane({ waiting, waitingPrs, prStates = async () => ({}), data, STATE, statusFile, skipsFile, approveDetached, openForReview, sendBack, board, owner = '', repos = [] }) {
+export async function runPane({ keyOf = () => '', waiting, waitingPrs, prStates = async () => ({}), data, STATE, statusFile, skipsFile, approveDetached, openForReview, sendBack, board, owner = '', repos = [] }) {
   const out = process.stdout
   const s = { owner, repos, allRepos: false, otherRepos: 0, items: [], sel: 0, scroll: 0, mode: 'list', input: '', status: '', showSkipped: false, skipped: 0, prNote: waitingPrs ? 'PRs: loading from GitHub…' : '' }
   let statuses = {}
@@ -346,7 +379,7 @@ export async function runPane({ waiting, waitingPrs, prStates = async () => ({})
     try {
       const tasks = waiting()
       finished = tasks.finished ?? []
-      all = merge(tasks, prs)
+      all = merge(tasks, prs, { keyOf })
     } catch (e) {
       // Keep what was shown; an unreachable board is not an empty one.
       Object.assign(s, { status: e.message, statusStyle: 'warn' })
@@ -371,11 +404,11 @@ export async function runPane({ waiting, waitingPrs, prStates = async () => ({})
   const readStatuses = () => {
     statuses = Object.fromEntries(s.items.map((it) => [it.id, readJson(statusFile(it.id), null)]))
   }
-  // A status older than the brief belongs to an earlier round.
+  // A status older than the brief belongs to an earlier round, and so does a PR's from before its head moved.
   s.statusOf = (id) => {
     const st = statuses[id]
     const it = s.items.find((x) => x.id === id)
-    return st && (!it?.at || st.at >= it.at) ? st : null
+    return st && (!it?.at || st.at >= it.at) ? current(it, st) : null
   }
 
   const draw = () => {
@@ -388,7 +421,7 @@ export async function runPane({ waiting, waitingPrs, prStates = async () => ({})
 
   const act = {
     review: (it) => openForReview(it),
-    approve: (it) => approveDetached(it.id),
+    approve: (it, { githubAt = '' } = {}) => approveDetached(it.id, '', githubAt),
     back: (it, text) => {
       const r = sendBack(board, it, text)
       if (r.ok) writeJson(statusFile(it.id), { ok: true, short: 'back', line: 'Sent back to its agent.', at: Date.now() })
@@ -405,7 +438,10 @@ export async function runPane({ waiting, waitingPrs, prStates = async () => ({})
         tty: { stdinTTY: Boolean(process.stdin.isTTY), stdoutTTY: Boolean(out.isTTY) },
         run: (a, env) => spawnSync('gh', a, { encoding: 'utf8', env, timeout: 60 * 1000 }),
       })
-      if (r.ok) writeJson(statusFile(it.id), { ok: true, short: { approve: 'apprvd', comment: 'cmnt', changes: 'chngs' }[kind], line: r.line, at: Date.now() })
+      // The status names the head it was made at: once the PR moves past it, the row is his to decide again.
+      if (r.ok) writeJson(statusFile(it.id), { ok: true, short: { approve: 'apprvd', comment: 'cmnt', changes: 'chngs' }[kind], line: r.line, head: it.head ?? '', at: Date.now() })
+      // A refusal stays on the row's detail with its reason, not only in the footer; the mark stays ?.
+      else writeJson(statusFile(it.id), { ok: false, short: '', line: `${{ approve: 'Not approved', comment: 'Not posted', changes: 'Not posted' }[kind] ?? 'Not posted'}: ${r.error}`, head: it.head ?? '', at: Date.now() })
       readStatuses()
       // The row changes on GitHub: read the PRs again (an approved one leaves the list).
       if (r.ok) loadPrs()

@@ -21,7 +21,7 @@ const PANE = { HERDR_PLUGIN_ROOT: '/plugins/herdr-review', HERDR_PANE_ID: 'w1:p2
 const TTY = { stdinTTY: true, stdoutTTY: true }
 
 /** A fake gh: the owner's login answers his token; records every call with the token it ran under. */
-function fakeGh({ logins = { robin: 'robin-token' }, whoami = null, refuse = '' } = {}) {
+function fakeGh({ logins = { robin: 'robin-token' }, whoami = null, refuse = '', head = HEAD, headFails = '' } = {}) {
   const calls = []
   const run = (args, env) => {
     calls.push({ args, token: env.GH_TOKEN ?? null })
@@ -30,6 +30,8 @@ function fakeGh({ logins = { robin: 'robin-token' }, whoami = null, refuse = '' 
       return t && !env.GH_TOKEN ? { status: 0, stdout: `${t}\n` } : { status: 1, stdout: '', stderr: 'no account' }
     }
     if (args[0] === 'api' && args[1] === 'user') return { status: 0, stdout: `${whoami ?? Object.keys(logins).find((k) => logins[k] === env.GH_TOKEN) ?? 'lucy'}\n` }
+    // The PR as GitHub has it now: its head, read just before an approve.
+    if (args[0] === 'api' && /^repos\/[^/]+\/[^/]+\/pulls\/\d+$/.test(args[1])) return headFails ? { status: 1, stdout: '', stderr: headFails } : { status: 0, stdout: `${head}\n` }
     if (refuse) return { status: 1, stdout: '', stderr: refuse }
     return { status: 0, stdout: '{"state":"APPROVED"}' }
   }

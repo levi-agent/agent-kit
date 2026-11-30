@@ -23,6 +23,8 @@
  */
 import { createHash } from 'node:crypto'
 import { approvalCarries } from '../../hooks/merge-gate-approval.mjs'
+import { section } from './review-check.mjs'
+import { memoSummary } from './review.mjs'
 
 // ---------- CODEOWNERS ----------
 
@@ -161,6 +163,16 @@ export function gateSentences(text = '', owner = '') {
   return ''
 }
 
+/**
+ * The decision memo at the top of a PR body or a task's closing note (rules/decision-memo.md, "Owner-gated PRs"):
+ * its summary above the hard stop, when that summary has an Ask or a Decide section. Answers '' when there is none:
+ * a `---` in a plain body does not make the text above it a memo.
+ */
+export function prMemo(text = '') {
+  const s = memoSummary(text)
+  return s && (section(s, 'Ask') !== null || section(s, 'Decide') !== null) ? s : ''
+}
+
 /** A repo's slug (owner/name) from a git remote URL, or null when it is not a GitHub remote. */
 export function slugOf(remote = '') {
   const m = String(remote).trim().match(/github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/)
@@ -219,9 +231,15 @@ export function judge(pr, repo, ctx) {
   // His yes at the head commit lifts the gate; a push after it puts the PR back, unless it only merged the base in.
   if (verdict?.state !== 'APPROVED' || !(verdict.atHead || ctx.carried)) why.push(...gate)
   if (!why.length) return null
+  // He approved an earlier commit and what came after is not a base-branch merge the carry rule keeps (KIT-21): his
+  // yes does not count at the head, and the merge gate refuses it. The row says so instead of reading as approved.
+  const headMoved = verdict?.state === 'APPROVED' && !verdict.atHead && !ctx.carried && gate.length > 0
+  if (headMoved) why.unshift(`approve again: you approved ${verdict.commit.slice(0, 7) || 'an older commit'}, the head is ${String(pr.headRefOid ?? '').slice(0, 7)} now`)
 
   const ci = ciState(pr.statusCheckRollup)
   const sentences = gateSentences(pr.body, owner) || gateSentences(ctx.report ?? '', owner)
+  // The decision first: the memo at the top of the body, else the one in its task's closing note.
+  const summary = prMemo(pr.body) || prMemo(ctx.report ?? '')
   const draft = Boolean(pr.isDraft)
   // A draft that waits for him is listed even while its task reads "working": the agent may have stopped to ask
   // for him (its note says so) without the board's state moving. The row says what the board thinks.
@@ -243,10 +261,13 @@ export function judge(pr, repo, ctx) {
     ci: ci.state,
     ciFailing: ci.failing,
     sentences,
+    summary,
+    headMoved,
+    approvedAt: headMoved ? verdict.commit : '',
     at: Date.parse(pr.createdAt) || 0,
     task: ctx.task?.id ?? '',
     links: [{ url: pr.url, label: 'Pull request' }],
-    brief: sentences,
+    brief: summary || sentences,
     hash: prHash(pr, why),
   }
 }

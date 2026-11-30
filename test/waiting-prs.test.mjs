@@ -144,7 +144,9 @@ describe('which PRs wait for the owner', () => {
     const review = (state, oid, at = '2026-11-17T10:00:00Z') => ({ author: { login: 'robin' }, state, commit: { oid }, submittedAt: at })
     const gated = { files: [{ path: 'apps/care/a.ts' }] }
     assert.equal(why(pr({ ...gated, reviews: [review('APPROVED', HEAD)] })), undefined)
-    assert.match(why(pr({ ...gated, reviews: [review('APPROVED', 'b'.repeat(40))] }))[0], /gate path/, 'approved an older commit')
+    const older = why(pr({ ...gated, reviews: [review('APPROVED', 'b'.repeat(40))] }))
+    assert.match(older[0], /^approve again: you approved bbbbbbb, the head is aaaaaaa now$/, 'approved an older commit')
+    assert.match(older[1], /gate path/)
     assert.equal(why(pr({ ...gated, reviews: [review('APPROVED', 'b'.repeat(40))] }), ctx({ carried: true })), undefined, 'an older approval that carries to the head')
     assert.match(why(pr({ ...gated, reviews: [review('APPROVED', HEAD), review('CHANGES_REQUESTED', HEAD, '2026-11-17T11:00:00Z')] })) ?? 'gone', /gone/)
     assert.match(why(pr({ ...gated, reviews: [review('CHANGES_REQUESTED', HEAD), review('APPROVED', HEAD, '2026-11-17T12:00:00Z')] }))?.[0] ?? 'gone', /gone/)
@@ -319,7 +321,8 @@ describe('the screen: PRs next to designs', () => {
 
   it('says what is missing: no sentences, failing CI; a draft (the board opens PRs as drafts) is simply approved on GitHub', () => {
     const t = text({ items: [prItem({ body: '', isDraft: true, statusCheckRollup: [{ name: 'tests', status: 'COMPLETED', conclusion: 'FAILURE' }] })], sel: 0 })
-    assert.match(t, /No gate-reviewer sentences/)
+    assert.match(t, /No memo: ask the CEO/)
+    assert.doesNotMatch(t, /Open the PR/)
     assert.match(t, /CI failing: tests/)
     assert.doesNotMatch(t, /DRAFT|[Mm]ark it ready|gh pr ready/, 'nothing asks him to mark a draft ready')
     assert.match(t.replace(/\s+/g, ' '), /Approve it on GitHub: a approves it here as you \(it asks first\), c comments, b requests changes; ⏎ copies its link, o opens it\. GitHub shows it as a draft; approve it all the same\./)
@@ -419,7 +422,7 @@ describe('agent-kit review prs (the CLI against a fake gh)', () => {
     return (...a) =>
       spawnSync(process.execPath, [KIT, 'review', ...a], {
         encoding: 'utf8',
-        env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, HERDR_PROJECTS_BIN: join(dir, 'board.mjs'), HERDR_PROJECTS_DATA_DIR: data, XDG_STATE_HOME: join(dir, 'state'), FAKE_BOARD_DIR: dir },
+        env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, HERDR_PROJECTS_BIN: join(dir, 'board.mjs'), HERDR_PROJECTS_DATA_DIR: data, XDG_STATE_HOME: join(dir, 'state'), XDG_CONFIG_HOME: join(dir, 'config'), AGENT_KIT_REVIEW_OWNER: '', FAKE_BOARD_DIR: dir },
       })
   }
 
