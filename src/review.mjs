@@ -2,7 +2,9 @@
 /**
  * The review list in herdr (rules/spec-review.md, rules/result-review.md, rules/design-review.md, README "Review list").
  *
- *   agent-kit review [list] [--json]       everything that waits for you, newest first: specs, designs, results, PRs
+ *   agent-kit review [list] [--json] [--all]  everything that waits for you, newest first: specs, designs, results, PRs,
+ *                                          every task that says "Needs you" or is blocked on you; only this repo's
+ *                                          review.repos, as the pane shows them (--all: every repo)
  *   agent-kit review prs [--json]          only the PRs (open, where your approval blocks), across repos
  *   agent-kit review pane                  the review list pane (the plugin runs it)
  *   agent-kit review open-pane             open that pane below the work board (else beside the focused pane), or focus it
@@ -37,6 +39,7 @@ import {
   collect,
   dataDir,
   fromAnnotation,
+  forRepos,
   merge,
   paneRepos,
   paneSpot,
@@ -101,8 +104,9 @@ const writeJson = (p, v) => {
 }
 
 const data = dataDir(env, home)
+const REVIEW_JSON = readFile(join(env.XDG_CONFIG_HOME || join(home, '.config'), 'agent-kit', 'review.json')) ?? ''
 /** The owner's GitHub login on this machine (AGENT_KIT_REVIEW_OWNER, else ~/.config/agent-kit/review.json): whose approval a PR waits for, and whose review the pane posts. */
-const OWNER = ownerLogin(env, readFile(join(env.XDG_CONFIG_HOME || join(home, '.config'), 'agent-kit', 'review.json')) ?? '')
+const OWNER = ownerLogin(env, REVIEW_JSON)
 const board = boardClient(boardBin(env, home, existsSync), (bin, a) =>
   spawnSync(bin, a, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }),
 )
@@ -130,7 +134,7 @@ function sendBack(b, it, text) {
   if (r.ok && it.kind === 'result' && it.reviewToken) writeJson(backsFile(), { ...readJson(backsFile(), {}), [it.id]: it.reviewToken })
   return r
 }
-const waiting = () => collect({ board, data, readFile, mtime, exists: existsSync, list, headOf, backAt, slugOf: (root) => slugOf(git(root)) ?? '' })
+const waiting = () => collect({ board, data, readFile, mtime, exists: existsSync, list, headOf, backAt, slugOf: (root) => slugOf(git(root)) ?? '', names: ownerNames() })
 const run = promisify(execFile)
 const gh = async (a) => (await run('gh', a, { maxBuffer: 32 * 1024 * 1024, timeout: 60 * 1000 })).stdout
 const git = (root) => {
@@ -146,7 +150,7 @@ function taskReport(id) {
 async function waitingPrs() {
   const repos = Object.entries(readJson(join(data, 'repos.json'), {})).map(([name, root]) => ({ name, root }))
   const agent = readJson(join(data, 'gh-user.json'), {}).login
-  return collectPrs({ gh, repos, remote: git, rows: board.list(), readReport: taskReport, env: { ...env, AGENT_KIT_REVIEW_OWNER: OWNER }, agents: agent ? [agent] : [] })
+  return collectPrs({ gh, repos, remote: git, rows: board.list(), readReport: taskReport, env: { ...env, AGENT_KIT_REVIEW_OWNER: OWNER }, agents: agent ? [agent] : [], ownerNames: ownerNames() })
 }
 /**
  * The repos this pane shows (paneRepos): the agent-kit.config.json above where it runs (the herdr plugin runs it
@@ -154,19 +158,37 @@ async function waitingPrs() {
  * else that repo (by the board's name for it) and the kit.
  */
 function thisPanesRepos() {
+  const { config, own } = hereConfig()
+  return config ? paneRepos({ env, config, own }) : paneRepos({ env })
+}
+/** The agent-kit.config.json above where this runs (parsed, or null) and the board's name for its repo. */
+function hereConfig() {
   let dir = process.cwd()
   for (;;) {
     const file = join(dir, 'agent-kit.config.json')
     if (existsSync(file)) {
-      const config = readJson(file, null)
       const known = Object.entries(readJson(join(data, 'repos.json'), {}))
-      const own = known.find(([, root]) => root === dir)?.[0] ?? ''
-      return paneRepos({ env, config, own })
+      return { config: readJson(file, null), own: known.find(([, root]) => root === dir)?.[0] ?? '' }
     }
     const up = join(dir, '..')
-    if (up === dir) return paneRepos({ env })
+    if (up === dir) return { config: null, own: '' }
     dir = up
   }
+}
+/**
+ * The owner's names as notes and PR bodies write them ("## Needs Christoph"): AGENT_KIT_REVIEW_OWNER_NAME (comma
+ * list), `name` in ~/.config/agent-kit/review.json, and review.owner or linear.owner in the agent-kit.config.json of
+ * every repo the board knows (its repos.json). Never from where it runs: the pane, the CLI from $HOME and the Herdr
+ * app mod (no working folder) read the same names, so the same board gives the same list.
+ */
+function ownerNames() {
+  let mine = ''
+  try {
+    mine = JSON.parse(REVIEW_JSON || '{}')?.name ?? ''
+  } catch {}
+  const configs = Object.values(readJson(join(data, 'repos.json'), {})).map((root) => readJson(join(String(root), 'agent-kit.config.json'), null))
+  const names = [...String(env.AGENT_KIT_REVIEW_OWNER_NAME ?? '').split(','), mine, ...configs.flatMap((c) => [c?.review?.owner, c?.linear?.owner])]
+  return [...new Set(names.filter((n) => typeof n === 'string' || typeof n === 'number').map((n) => String(n).trim()).filter(Boolean))]
 }
 
 /** The waiting list, or exit with why the board could not be read. */
@@ -259,8 +281,11 @@ const printItems = (items, head = true) => {
     if (head) console.log(`${it.key}  ${it.kind}  ${it.title}`)
     if (it.kind === 'pr') {
       console.log(`  ${it.url}`)
-      console.log(`  approve on GitHub${it.draft ? ' (a draft there)' : ''}. why: ${it.why.join('; ')}. ${{ passing: 'CI green', failing: 'CI failing', pending: 'CI running', none: 'no CI' }[it.ci]}.`)
+      console.log(`  approve on GitHub${it.draft ? ' (a draft there)' : ''}. why: ${it.why.join('; ').replace(/[.!?]$/, '')}. ${{ passing: 'CI green', failing: 'CI failing', pending: 'CI running', none: 'no CI' }[it.ci]}.`)
       if (it.sentences) console.log(`  ${it.sentences}`)
+    } else if (it.kind === 'needs') {
+      for (const w of it.why) console.log(`  why: ${w}`)
+      for (const l of it.links) console.log(`  ${l.type ?? 'link'}: ${l.label ? `${l.label}: ` : ''}${l.url}`)
     } else {
       if (it.change) console.log(`  OpenSpec change: ${it.change}`)
       if (it.briefFile) console.log(`  Brief: ${it.briefFile}`)
@@ -274,19 +299,24 @@ const rowText = (it, now = Date.now()) =>
   `${String(it.ref ?? it.key).padEnd(12)}  ${(it.kind === 'pr' ? 'GitHub' : it.kind).padEnd(6)}  ${String(it.product ?? it.repo).padEnd(12)}  ${age(it.at, now).padStart(6)}  ${it.line || it.title}`
 
 async function cmdList() {
+  const all = flag('all')
+  const json = flag('json')
   const designs = waitingOrDie()
   const prs = await prsOrDie()
-  const items = merge(designs, prs.items, { keyOf: board.repoKey })
-  // `designs` keeps its name for scripts that read it: every task kind (spec, design, result, plan, stuck).
-  if (flag('json')) return console.log(JSON.stringify({ items, designs, prs: prs.items, errors: prs.errors }, null, 2))
-  if (!items.length) console.log(prs.errors.length ? 'Nothing waits for you that could be read.' : 'Nothing waits for you: no spec, design, result or PR.')
+  // The pane's repos (review.repos of the config above, AGENT_KIT_REVIEW_PANE_REPOS): the same rows as the pane shows.
+  const repos = all ? [] : thisPanesRepos()
+  const { items, hidden } = forRepos(merge(designs, prs.items, { keyOf: board.repoKey, answered: prs.answered ?? [] }), repos)
+  // `designs` keeps its name for scripts that read it: every task kind (spec, design, result, plan, stuck, needs).
+  if (json) return console.log(JSON.stringify({ items, designs, prs: prs.items, errors: prs.errors, answered: prs.answered ?? [], repos, hidden }, null, 2))
+  if (!items.length) console.log(prs.errors.length ? 'Nothing waits for you that could be read.' : 'Nothing waits for you: no spec, design, result, PR or task that needs you.')
   for (const it of items) {
     console.log(rowText(it))
     printItems([it], false)
   }
+  if (hidden) console.log(`${hidden} more in other repos than ${repos.join(', ')}: agent-kit review list --all`)
   for (const e of prs.errors) console.error(`PRs incomplete: ${e}`)
   // Every row opens somewhere; one that does not is a bug, said where it is seen.
-  for (const it of items.filter((x) => !x.links?.length && !(x.kind === 'pr' && x.url))) console.error(`No link: ${it.key} (${it.kind}): nothing to open but the brief`)
+  for (const it of items.filter((x) => !x.links?.length && !(x.kind === 'pr' && x.url) && x.kind !== 'needs')) console.error(`No link: ${it.key} (${it.kind}): nothing to open but the brief`)
 }
 
 async function cmdPrs() {
@@ -403,7 +433,7 @@ function cmdNotify() {
   const skipped = readJson(skipsFile, {})
   for (const it of toNotify(items, seen)) {
     if (skipped[it.id] === it.hash) continue
-    notify({ spec: 'Spec ready for review', result: 'Result ready to approve', plan: 'Plan ready for design review' }[it.kind] ?? 'Design ready for review', `${it.key} ${it.title}`)
+    notify({ spec: 'Spec ready for review', result: 'Result ready to approve', plan: 'Plan ready for design review', needs: 'Needs you' }[it.kind] ?? 'Design ready for review', `${it.key} ${it.title}`)
   }
   writeJson(seenFile, Object.fromEntries(items.map((it) => [it.id, it.hash])))
 }

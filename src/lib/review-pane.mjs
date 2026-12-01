@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { postReview } from './pr-review.mjs'
 import { ASK_COLOURS, readAnswers } from './board-theme.mjs'
 import { current, keepLeft, loadInks, prUrlOf } from './review-marks.mjs'
-import { byRepo, forRepos, merge, newestFirst, render } from './review.mjs'
+import { NEEDS_HOW, byRepo, forRepos, merge, newestFirst, render } from './review.mjs'
 
 const ESC = '\x1b'
 const STYLE = {
@@ -214,6 +214,7 @@ export function onKey(s, key, act, page = 10) {
     return r.ok ? say(`${it.key}: open for review in a new tab.`) : say(r.error, 'warn')
   }
   if (key === 'a') {
+    if (it.kind === 'needs') return say(`${it.key}: ${NEEDS_HOW}.`, 'dim')
     if (it.kind === 'stuck') return say(`${it.key} is approved already: f repairs its build.`, 'warn')
     Object.assign(s, { mode: 'confirm', target: it.id, targetKey: it.key })
     return
@@ -349,6 +350,7 @@ export async function runPane({ keyOf = () => '', waiting, waitingPrs, prStates 
 
   // The PR section comes from GitHub, which takes seconds: it loads on its own, and the designs never wait for it.
   let prs = []
+  let answered = []
   let prsAt = 0
   let prsBusy = false
   const prNote = (errors = []) =>
@@ -360,6 +362,7 @@ export async function runPane({ keyOf = () => '', waiting, waitingPrs, prStates 
     try {
       const r = await waitingPrs()
       prs = r.items
+      answered = r.answered ?? []
       prsAt = Date.now()
       prsBusy = false
       s.prNote = prNote(r.errors)
@@ -379,7 +382,7 @@ export async function runPane({ keyOf = () => '', waiting, waitingPrs, prStates 
     try {
       const tasks = waiting()
       finished = tasks.finished ?? []
-      all = merge(tasks, prs, { keyOf })
+      all = merge(tasks, prs, { keyOf, answered })
     } catch (e) {
       // Keep what was shown; an unreachable board is not an empty one.
       Object.assign(s, { status: e.message, statusStyle: 'warn' })

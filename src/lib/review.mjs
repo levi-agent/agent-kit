@@ -53,6 +53,57 @@ export function kindOf(msg = '') {
   return null
 }
 
+/**
+ * Where a note, a report or a PR body asks for the owner (KIT-20's memo keyword, maelstrom's concise output style:
+ * "Open with 'Ready for review:' or 'Needs you:'"): a paragraph that opens with `Needs you`, `Needs the owner` or
+ * `Needs <one of his names>` (a heading or bold counts: `## Needs Christoph`), or a sentence that opens with it in a
+ * one-line message (the board's "Approve to merge? Review: Pass. Needs you: …"). Fenced code does not count, and
+ * neither does a "Needs you: nothing". Answers { line: its first sentence, text: the paragraph } or null; both are
+ * '' when it says no more than "Needs you".
+ */
+export function needsYou(text = '', names = []) {
+  const who = ['you', 'the owner', ...names.map((n) => String(n).trim()).filter(Boolean).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))].join('|')
+  const re = new RegExp(`^[\\s>#*_-]*(?:\\*\\*|__)?needs\\s+(?:${who})(?![\\w'’])(?:\\s*\\([^)]*\\))?(?:\\*\\*|__)?(?:\\s*[:–—-]\\s*(?:\\*\\*|__)?\\s*(.*)|\\s*)$`, 'i')
+  const lines = String(text ?? '').split('\n')
+  let fenced = false
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s*(?:```|~~~)/.test(lines[i])) fenced = !fenced
+    if (fenced) continue
+    // The line itself, then each sentence after the first (a one-line report the board put words in front of).
+    // An abbreviation ("e.g. Needs you: …") ends no sentence.
+    const chunks = lines[i].split(/(?<=[.!?])\s+/)
+    const starts = [lines[i], ...chunks.slice(1).filter((_, n) => !/\b(?:e\.g|i\.e|etc|vs|cf|z\.B)\.$/i.test(chunks[n]))]
+    const m = starts.map((s) => s.match(re)).find(Boolean)
+    if (!m) continue
+    m[1] = m[1] ?? ''
+    const part = [m[1]]
+    // A heading or a bare "Needs you:" line: its words are the paragraph (or list) below it. A list item of its own
+    // ("- **Needs you (decision 1):** …") ends where the next item starts.
+    const ITEM = /^\s*(?:[-*+]|\d+[.)])\s+/
+    const item = ITEM.test(lines[i]) && m[1].trim()
+    let j = i + 1
+    if (!m[1].trim()) while (j < lines.length && !lines[j].trim()) j++
+    for (; j < lines.length && lines[j].trim() && !/^\s*#/.test(lines[j]) && !(item && ITEM.test(lines[j])); j++) {
+      // A list's items read as one line: "approve the pack; say yes", unless an item ends its own sentence.
+      const prev = part.join(' ').replace(/[*_`\s]+$/, '')
+      part.push(`${ITEM.test(lines[j]) && prev && !/[.!?;:]$/.test(prev) ? '; ' : ''}${lines[j].replace(ITEM, '')}`)
+    }
+    const clean = part.join(' ').replace(/\s+;/g, ';').replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim()
+    // "Needs you: nothing." says no; "nothing urgent, but approve the PR" still asks.
+    if (/^(?:nothing|none|no(?:thing)?(?: action| decision)?(?: needed| for you)?|n\/a)\s*[.!]?$/i.test(clean)) continue
+    const first = clean.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? clean
+    const line = first.length <= 280 ? first : `${first.slice(0, 279).replace(/\s+\S*$/, '')}…`
+    return { line, text: clean }
+  }
+  return null
+}
+
+/** What a "Needs you" row asks of him, where a would approve: nothing here approves it, he answers it. */
+export const NEEDS_HOW = 'nothing to approve here: answer it (b sends your words to its agent, g opens the board), or do what it asks'
+
+/** The board's words for a task blocked on the owner (stage `asks`), by the kind of answer it waits for. */
+export const ASKS = { question: 'asks you', auth: 'needs a login or a key from you', permission: 'needs your OK' }
+
 /** The one line of a report: the message without its "Spec ready for review:" opening. */
 export function oneLine(msg = '', fallback = '') {
   const line = String(msg)
@@ -413,6 +464,66 @@ export function unchangedSinceReview(task, worktree, { headOf = () => null, back
   return Boolean(at?.head) && at.head === task.reviewedHead && !at.dirty
 }
 
+/** A time the board wrote: epoch ms, or an ISO date; 0 when there is none. */
+const ms = (v) => (typeof v === 'number' ? v : Date.parse(v ?? '') || 0)
+
+/** A task whose agent is at work: its note is from an earlier turn, and nothing waits for him yet. */
+const AT_WORK = ['working', 'queued', 'starting']
+
+/**
+ * A task that needs the owner although it is no spec, design, result or plan of his (KIT-25): it is blocked on him
+ * (the board's stage `asks`: a question, a login, his OK), or its report or closing note says "Needs you" (needsYou).
+ * Its report is the board's message while it is blocked, the last report in its task file, the report file.
+ * io: { dir: its task folder, task: its task.json, readFile, mtime, names: his names, now, details() → the board's }
+ * Answers { item, d } (the row's own fields, the details they came with) or null.
+ */
+export function needsItem(row, { dir, task = {}, readFile, mtime = () => null, names = [], now = Date.now(), details }) {
+  if (!row?.id || row.stage === 'done' || row.archivedAt || AT_WORK.includes(row.state)) return null
+  const asks = row.state === 'blocked' && row.stage === 'asks'
+  const notePath = join(dir, 'closing-note.md')
+  const note = readFile(notePath) ?? ''
+  const said = row.state === 'blocked' ? String(row.msg ?? '') : ''
+  const files = ['report.md', 'report.txt'].map((f) => join(dir, 'artifacts', 'report', f))
+  const sources = [
+    [said, 'its report'],
+    [note, 'its closing note'],
+    [lastReport(task)?.msg ?? '', 'its report'],
+    ...files.map((f) => [readFile(f) ?? '', 'its report']),
+  ]
+  let found = null
+  let from = ''
+  for (const [text, where] of sources) {
+    found = needsYou(text, names)
+    if (found) {
+      from = where
+      break
+    }
+  }
+  if (!asks && !found) return null
+  const d = details()
+  if (!d?.task) return null
+  const why = []
+  if (asks) why.push(`${ASKS[row.kind] ?? 'asks you'}: ${String(row.msg ?? '').trim() || 'see the board'}`)
+  if (found) why.push(`needs you${found.line ? `: ${found.line}` : ''} (${from})`)
+  const reportFile = files.find((f) => readFile(f))
+  const brief = note || (reportFile ? readFile(reportFile) : '') || said
+  return {
+    d,
+    item: {
+      kind: 'needs',
+      asks,
+      needs: found ? found.text || found.line || 'Needs you' : '',
+      ready: readyToApprove(row),
+      msg: '',
+      why,
+      line: (asks ? String(row.msg ?? '').trim() : found.line) || d.task.title || row.title || '',
+      brief,
+      briefFile: note ? notePath : reportFile && brief ? reportFile : '',
+      at: Math.max(mtime(notePath) || 0, ms(task.at), ms(task.blocked?.at)) || now,
+    },
+  }
+}
+
 /**
  * Every task waiting for the owner's decision, newest first.
  * io: { board, data, readFile(path) → string|null, mtime(path) → ms|null, exists(path) → bool, list(dir) → names,
@@ -420,8 +531,23 @@ export function unchangedSinceReview(task, worktree, { headOf = () => null, back
  *       slugOf(checkout) → its GitHub owner/name (for a spec with no PR yet), now }
  * Every item has at least one link (links[0] is the one to open), else a finding says it has none.
  */
-export function collect({ board, data, readFile, mtime, exists = () => false, list = () => [], headOf = () => null, backAt = () => '', slugOf = () => '', now = Date.now() }) {
+export function collect({ board, data, readFile, mtime, exists = () => false, list = () => [], headOf = () => null, backAt = () => '', slugOf = () => '', names = [], now = Date.now() }) {
   const items = []
+  /** The fields every task row has, from the board's details and its task file. */
+  const fieldsOf = (row, d, task) => ({
+    id: row.id,
+    key: d.task.id || row.id,
+    repo: String(row.id).split('/')[0],
+    title: d.task.title || row.title || '',
+    description: d.task.description ?? '',
+    reportLink: d.report?.link ?? '',
+    planLink: d.plan?.link ?? '',
+    prUrl: prOf(d) || row.pr || '',
+    worktree: d.worktree ?? '',
+    branch: task.branch ?? '',
+    head: task.prHead ?? '',
+    root: task.root ?? '',
+  })
   // Tasks the board has done (merged): a row that left the pane after his yes shows ✓ once its task is here.
   const finished = []
   for (const row of board.list()) {
@@ -437,6 +563,11 @@ export function collect({ board, data, readFile, mtime, exists = () => false, li
         task = {}
       }
       return task
+    }
+    // Every other task that waits for him (needsOf): one he must answer on the board, or one whose note says "Needs you".
+    const needsOf = (d0 = null) => {
+      const it = needsItem(row, { dir, task: taskFile(), readFile, mtime, names, now, details: () => d0 ?? board.details(row.id) })
+      if (it) items.push({ ...fieldsOf(row, it.d, taskFile()), ...it.item })
     }
     let msg = row.msg ?? ''
     let stopped = row.state === 'blocked' && !readyToApprove(row) ? kindOf(msg) : null
@@ -476,29 +607,25 @@ export function collect({ board, data, readFile, mtime, exists = () => false, li
       // Only a task whose own file says "approved, not built" is worth a details call.
       const p = taskFile().plan
       maybeStuck = Boolean(p?.approvedAt && !p?.built && p?.locked)
-      if (!maybeStuck) continue
+      if (!maybeStuck) {
+        needsOf()
+        continue
+      }
     }
     const note = join(dir, 'closing-note.md')
     const d = board.details(row.id)
     if (!d?.task) continue
-    if ((ready || lost) && !ownersResult({ note: readFile(note) ?? '', description: `${taskFile().description ?? ''}\n${d.task.description ?? ''}`, said: taskFile().said ?? '' })) continue
+    // The CEO's to approve, unless its note or report says it needs him (MB-669: "Needs you: approve this PR on GitHub").
+    if ((ready || lost) && !ownersResult({ note: readFile(note) ?? '', description: `${taskFile().description ?? ''}\n${d.task.description ?? ''}`, said: taskFile().said ?? '' })) {
+      if (ready) needsOf(d)
+      continue
+    }
     // Still the work the board reviewed, and not sent back since: else it is the agent's unfinished turn, and
     // the board's finish would ship it half done. It stays with the agent (the board shows its error).
     if (lost && !unchangedSinceReview(taskFile(), d.worktree || taskFile().worktree, { headOf, backAt: backAt(row.id) })) continue
     const base = {
-      id: row.id,
-      key: d.task.id || row.id,
-      repo: String(row.id).split('/')[0],
-      title: d.task.title || row.title || '',
+      ...fieldsOf(row, d, taskFile()),
       msg,
-      description: d.task.description ?? '',
-      reportLink: d.report?.link ?? '',
-      planLink: d.plan?.link ?? '',
-      prUrl: prOf(d) || row.pr || '',
-      worktree: d.worktree ?? '',
-      branch: taskFile().branch ?? '',
-      head: taskFile().prHead ?? '',
-      root: taskFile().root ?? '',
       ...(boardSays ? { boardSays } : {}),
       ...(specEnded ? { specEnded } : {}),
     }
@@ -526,7 +653,10 @@ export function collect({ board, data, readFile, mtime, exists = () => false, li
       continue
     }
     // A design stop counts only on a task flagged for a design review; a spec or a result stop always does.
-    if (stopped === 'design' && !isDesign(base.description)) continue
+    if (stopped === 'design' && !isDesign(base.description)) {
+      needsOf(d)
+      continue
+    }
     let brief = readFile(note)
     let at = mtime(note)
     let briefFile = brief ? note : ''
@@ -552,7 +682,7 @@ export function collect({ board, data, readFile, mtime, exists = () => false, li
       head: it.head,
       slug: it.kind === 'spec' && !it.prUrl && it.root ? slugOf(it.root) : '',
     })
-    it.line = ['spec', 'design'].includes(it.kind) || (it.kind === 'result' && it.msg) ? oneLine(it.msg, it.title) : it.kind === 'result' ? pitchLine(it.brief, it.title) : it.title
+    if (it.kind !== 'needs') it.line = ['spec', 'design'].includes(it.kind) || (it.kind === 'result' && it.msg) ? oneLine(it.msg, it.title) : it.kind === 'result' ? pitchLine(it.brief, it.title) : it.title
     // A link to a file on GitHub reads as its path in the row (the whole link is [1] below).
     it.line = it.line.replace(/https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/(?:blob|tree)\/[^\s]*?\/(openspec\/[^\s)]+)/g, '$1')
     it.product = productOf([it.brief, it.description], it.repo)
@@ -563,7 +693,7 @@ export function collect({ board, data, readFile, mtime, exists = () => false, li
     const archived = open && !exists(open) ? list(archive).filter((n) => n === change || n.endsWith(`-${change}`)).sort().pop() : ''
     it.change = change ? (archived ? join(archive, archived) : open || `openspec/changes/${change}`) : ''
     // The decision memo's summary (rules/decision-memo.md), shown first on the detail and in Plannotator.
-    it.summary = ['spec', 'result', 'design'].includes(it.kind) ? memoSummary(it.brief) : ''
+    it.summary = ['spec', 'result', 'design', 'needs'].includes(it.kind) ? memoSummary(it.brief) : ''
     // What the brief or the pitch still lacks (review-check.mjs), shown on the detail.
     it.findings = it.kind === 'spec' || it.kind === 'result' ? check(it.kind, it.brief, { unarchived: it.kind === 'result' && Boolean(open) && exists(open) }) : []
     if (it.kind === 'result' && !it.links.some((l) => l.type === 'pr'))
@@ -571,7 +701,9 @@ export function collect({ board, data, readFile, mtime, exists = () => false, li
     // rules/result-review.md §2: nothing reports "Result ready" by hand; the board brings the result once its PR is open.
     if (it.byHand) it.findings.push({ level: 'error', what: 'stopped by hand with "Result ready": send it back so it ends its turn normally and the board opens the PR' })
     // Every row opens somewhere: a row without a link is a bug of the list (or of the report), and is said.
-    if (!it.links.length) it.findings.push({ level: 'error', what: 'no link to open (no artifact, report page, PR or brief on GitHub): p still opens the brief in Plannotator', nolink: true })
+    // A task that needs him: its PR first (⏎ copies it); one with no link is answered on the board (g), not a bug.
+    if (it.kind === 'needs' && it.prUrl) it.links = [...it.links.filter((l) => l.type === 'pr'), ...it.links.filter((l) => l.type !== 'pr')]
+    if (!it.links.length && it.kind !== 'needs') it.findings.push({ level: 'error', what: 'no link to open (no artifact, report page, PR or brief on GitHub): p still opens the brief in Plannotator', nolink: true })
     // The brief and the report together: a new "Design ready" with the same note is a new round.
     it.hash = briefHash(`${it.brief}\n${it.msg}`)
   }
@@ -615,10 +747,29 @@ export const newestFirst = (items) => [...items].sort((a, b) => (b.at || 0) - (a
 
 /**
  * The whole list for the pane: the tasks and the PRs, newest first. A result and the PR it names are one row (its
- * `pr`); every other PR keeps a row of its own.
+ * `pr`); every other PR keeps a row of its own. A task whose note says "Needs you" and whose PR waits for him is that
+ * PR's row (its why says so); once he has answered that PR on GitHub (`answered`: the PR URLs he approved at the head
+ * or sent back, from collectPrs) a note about the PR no longer waits for him. A task blocked on him always keeps its row.
  */
-export function merge(tasks = [], prs = [], { keyOf = () => '' } = {}) {
-  const out = tasks.map((t) => ({ ...t }))
+export function merge(tasks = [], prs = [], { keyOf = () => '' , answered = [] } = {}) {
+  const done = new Set(answered.map(sameUrl))
+  const byUrl = new Map(prs.map((p) => [sameUrl(p.url), { ...p }]))
+  prs = [...byUrl.values()]
+  const out = []
+  for (const t of tasks) {
+    const url = t.kind === 'needs' && !t.asks && t.prUrl ? sameUrl(t.prUrl) : ''
+    const p = url ? byUrl.get(url) : null
+    if (p) {
+      // One row: the PR's, with the task's words among its reasons.
+      const asked = (w) => /^needs you\b/.test(w)
+      p.why = [...p.why, ...t.why.filter((w) => !(asked(w) && p.why.some(asked)))]
+      if (!p.task) p.task = t.id
+      if (!p.summary && t.summary) p.summary = t.summary
+      continue
+    }
+    if (url && done.has(url) && /\bapprov|\bPR\b|pull request|GitHub|\bmerge/i.test(t.needs)) continue
+    out.push({ ...t })
+  }
   const folded = new Set()
   for (const t of out) {
     if (t.kind !== 'result') continue
@@ -728,6 +879,7 @@ export async function approve(item, { board, sleep, now = Date.now, log = () => 
     return { ok: true, how: 'told' }
   }
   if (item.kind === 'pr') return { ok: false, error: 'a PR is approved on GitHub, not here' }
+  if (item.kind === 'needs') return { ok: false, error: NEEDS_HOW }
   let repaired = false
   const repair = () => {
     log('the build did not start: stop, then delegate')
@@ -877,7 +1029,8 @@ export function paneSpot(panes = [], { focused, workspace } = {}) {
 
 /** Tasks to announce: new to `seen` (id → brief hash), every kind but stuck. */
 export function toNotify(items, seen = {}) {
-  return items.filter((it) => it.kind !== 'stuck' && seen[it.id] !== it.hash)
+  // A task blocked on him is the board's own notification already; a "Needs you" in a note is not.
+  return items.filter((it) => it.kind !== 'stuck' && !(it.kind === 'needs' && it.asks) && seen[it.id] !== it.hash)
 }
 
 // ---------- the screen ----------
@@ -918,7 +1071,7 @@ export function urlLines(url, width) {
 }
 
 /** The kind column of a row. */
-export const KIND = { spec: 'spec', design: 'design', result: 'result', plan: 'plan', stuck: 'stuck', pr: 'GitHub' }
+export const KIND = { spec: 'spec', design: 'design', result: 'result', plan: 'plan', stuck: 'stuck', pr: 'GitHub', needs: 'needs' }
 
 /** What a link is called in the detail. */
 const TYPE = { artifact: 'Artifact', pr: 'PR', video: 'Video', image: 'Screenshot', link: 'Link', brief: 'Brief', report: 'Report' }
@@ -1021,7 +1174,7 @@ export function render(state, cols, rows) {
   }
   if (count > listRows) top.push({ t: cut(` ${first + 1}-${Math.min(count, first + listRows)} of ${count} (↑↓)`, W), s: 'dim' })
   if (state.prNote) top.push({ t: cut(` ${state.prNote}`, W), s: 'warn' })
-  const bare = items.filter((it) => !(it.links ?? []).length && !(it.kind === 'pr' && it.url))
+  const bare = items.filter((it) => !(it.links ?? []).length && !(it.kind === 'pr' && it.url) && it.kind !== 'needs')
   if (bare.length) top.push({ t: cut(` No link: ${bare.map((it) => it.key).join(', ')} (a bug: the list should give every row one)`, W), s: 'warn' })
   top.push(sep)
 
@@ -1040,7 +1193,7 @@ export function render(state, cols, rows) {
     // The legend in the footer, a few lines whatever the pane's height: the detail above it stays on screen.
     foot.push(...legendLines(W))
   } else {
-    const keys = cur?.kind === 'pr' ? PR_KEYS : KEYS.map(([k, v]) => [k, k === 'a' ? APPROVES[cur?.kind] ?? v : v])
+    const keys = cur?.kind === 'pr' ? PR_KEYS : cur?.kind === 'needs' ? KEYS.filter(([k]) => k !== 'a' && k !== 'f').map(([k, v]) => [k, k === 'b' ? 'answer its agent' : v]) : KEYS.map(([k, v]) => [k, k === 'a' ? APPROVES[cur?.kind] ?? v : v])
     const parts = keys.map(([k, v]) => `${k} ${v}`)
     let line = ''
     for (const p of parts) {
@@ -1093,7 +1246,7 @@ export function render(state, cols, rows) {
 function stateLines(it, st, W) {
   const m = markOf(it, st)
   // Approve again names both commits in the one line, so the decision below it stays on a short pane.
-  const says = m.state === 'again' ? againSays(it.kind === 'pr' ? it : it.pr ?? it) : it.left ? `${MARKS[m.state].says} (approved here, it left the list${it.done ? ' and its task is done' : ''}; it shows for a while)` : MARKS[m.state].says
+  const says = it.kind === 'needs' && m.state === 'decide' ? 'needs you: answer it, or do what it asks' : m.state === 'again' ? againSays(it.kind === 'pr' ? it : it.pr ?? it) : it.left ? `${MARKS[m.state].says} (approved here, it left the list${it.done ? ' and its task is done' : ''}; it shows for a while)` : MARKS[m.state].says
   const s = m.state === 'again' ? 'warn' : 'dim'
   return wrap(says, W - 4).map((l, n) => (n ? { t: `   ${l}`, s } : { t: ` ${m.mark} ${l}`, s, mark: { at: 1, ink: m.ink, state: m.state } }))
 }
@@ -1108,7 +1261,7 @@ function detailBlocks(it, state, W, now) {
   if (it.kind === 'pr') return prBlocks(it, state, W, now)
   const blocks = []
   const st = current(it, state.statusOf?.(it.id))
-  const what = { spec: 'spec ready', design: 'design ready', result: 'result ready', plan: 'plan ready', stuck: 'approved, not building' }[it.kind]
+  const what = { spec: 'spec ready', design: 'design ready', result: 'result ready', plan: 'plan ready', stuck: 'approved, not building', needs: it.asks ? 'blocked on you' : 'needs you' }[it.kind]
   const product = it.product && it.product !== it.repo ? `${it.product} (${it.repo})` : it.repo
   const head = [{ t: cut(` ${it.ref || it.key} · ${product} · ${what} ${age(it.at, now)} ago`, W), s: it.kind === 'stuck' ? 'warn' : 'head' }]
   for (const l of wrap(it.title, W - 1)) head.push({ t: ` ${l}`, s: '' })
@@ -1126,7 +1279,12 @@ function detailBlocks(it, state, W, now) {
     const p = it.pr
     for (const l of wrap(`Its PR ${p.key} also needs your approval on GitHub${p.headMoved ? ' again' : ''} (${[...p.why.filter((w) => !/^approve again\b/.test(w)), CI[p.ci] ?? p.ci].join('; ')}). a approves both: the PR on GitHub as you, at ${String(p.head).slice(0, 7)}, then the board merges it.`, W - 1)) head.push({ t: ` ${l}`, s: 'warn' })
   }
-  if (it.ready) for (const l of wrap(`Ready to approve on the board${it.boardSays ? `: ${it.boardSays}` : ''}`, W - 1)) head.push({ t: ` ${l}`, s: 'dim' })
+  if (it.kind === 'needs') {
+    head.push({ t: ' Why it needs you', s: 'head' })
+    for (const w of it.why ?? []) for (const [n, l] of wrap(`- ${w}`, W - 3).entries()) head.push({ t: `${n ? '   ' : ' '}${l}`, s: '' })
+    for (const l of wrap(`${it.asks ? 'Answer it: b sends your words to its agent, g opens the board.' : 'Do what it asks (its links are below); b sends your words to its agent, g opens the board.'} Nothing here approves it.`, W - 1)) head.push({ t: ` ${l}`, s: 'ok' })
+  }
+  if (it.ready && it.kind !== 'needs') for (const l of wrap(`Ready to approve on the board${it.boardSays ? `: ${it.boardSays}` : ''}`, W - 1)) head.push({ t: ` ${l}`, s: 'dim' })
   else if (it.lost) for (const l of wrap(`The board marked it an error after it was ready to approve (${it.boardSays || 'no message'}). a puts it back on the board's finish line (herdr-projects finish): it returns as ready to approve, and nothing merges before your next a.`, W - 1)) head.push({ t: ` ${l}`, s: 'warn' })
   else if (it.specEnded) for (const l of wrap(`Its agent ended its turn instead of stopping, so the board opened a PR for the spec alone. a tells it to build (nothing merges), b sends the spec back.`, W - 1)) head.push({ t: ` ${l}`, s: 'warn' })
   else if (it.boardSays) for (const l of wrap(`The board marked it an error (${it.boardSays}), but its last report stands: approve or send back as usual.`, W - 1)) head.push({ t: ` ${l}`, s: 'warn' })
@@ -1145,7 +1303,8 @@ function detailBlocks(it, state, W, now) {
       block.atomic = true
       blocks.push(block)
     })
-  } else blocks.push(wrap('No link to open: a bug of the list or the report (no artifact, report page, PR or brief on GitHub). p still opens the brief in Plannotator.', W - 1).map((t) => ({ t: ` ${t}`, s: 'warn' })))
+  } else if (it.kind === 'needs') blocks.push(wrap('No link: it is answered on the board (g opens it).', W - 1).map((t) => ({ t: ` ${t}`, s: 'dim' })))
+  else blocks.push(wrap('No link to open: a bug of the list or the report (no artifact, report page, PR or brief on GitHub). p still opens the brief in Plannotator.', W - 1).map((t) => ({ t: ` ${t}`, s: 'warn' })))
   const files = [
     it.briefFile && ['Brief file (p opens it in Plannotator)', it.briefFile],
     it.change && ['OpenSpec change', it.change],

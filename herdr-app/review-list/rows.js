@@ -2,8 +2,10 @@
 // their labels, the keys and the commands they run. main.js draws it; test/review-app-mod.test.mjs tests it.
 // No imports: this file is loaded by the Herdr app (gpui-shell) and by node alike.
 
-export const KIND = { spec: "spec", design: "design", result: "result", plan: "plan", stuck: "stuck", pr: "GitHub" };
+export const KIND = { spec: "spec", design: "design", result: "result", plan: "plan", stuck: "stuck", pr: "GitHub", needs: "needs" };
 export const APPROVES = { spec: "approve + build", design: "approve + build", plan: "approve + build", result: "approve + merge", stuck: "repair" };
+/** What a on a "needs" row says (src/lib/review.mjs NEEDS_HOW, in this mod's keys): nothing approves it here. */
+export const NEEDS_HOW = "nothing to approve here: answer it (b sends your words to its agent), or do what it asks";
 const TYPE = { artifact: "Artifact", pr: "PR", video: "Video", image: "Screenshot", link: "Link", brief: "Brief", report: "Report" };
 const MINUTE = 60 * 1000;
 
@@ -97,6 +99,13 @@ export function notes(it) {
     if (it.result) out.push({ text: `Its result pitch waits in this list too (${it.result}).`, level: "dim" });
     return out;
   }
+  if (it.kind === "needs") {
+    // A task that needs him without a spec, design or result: why, and that he answers it rather than approves it.
+    for (const w of it.why ?? []) out.push({ text: `Why it needs you: ${w}`, level: "warn" });
+    out.push({ text: it.asks ? "Answer it: b sends your words to its agent, or answer on the board." : "Do what it asks (its links above); b sends your words to its agent.", level: "dim" });
+    if (it.briefFile) out.push({ text: `Note: ${it.briefFile}`, level: "dim" });
+    return out;
+  }
   const gaps = (it.findings ?? []).filter((f) => f.level === "error").map((f) => f.what);
   if (gaps.length) out.push({ text: `Not complete: ${gaps.join("; ")}.`, level: "warn" });
   if (it.github) {
@@ -120,6 +129,7 @@ export function footer(it) {
   if (!it) return "r refresh";
   if (it.kind === "pr") return "⏎ open on GitHub   1-9 open link   r refresh";
   if (it.kind === "stuck") return "f repair   1-9 open link   r refresh";
+  if (it.kind === "needs") return `${it.briefFile || it.brief ? "⏎ read in Plannotator   " : ""}b answer its agent   1-9 open link   r refresh`;
   return `⏎ review in Plannotator   a ${APPROVES[it.kind] ?? "approve"}   b send back   1-9 open link   r refresh`;
 }
 
@@ -139,7 +149,7 @@ export function kitArgv(cfg, ...args) {
 /**
  * What a key does on the selected row, as an action the view runs:
  *   { do: "move", by } | { do: "open", url } | { do: "brief" } | { do: "ask" } | { do: "approve" }
- *   | { do: "back" } | { do: "refresh" } | { do: "cancel" } | null (not this key)
+ *   | { do: "back" } | { do: "refresh" } | { do: "cancel" } | { do: "say", text } | null (not this key)
  * `asking` is true after a first `a` (`f` on a stuck row): the same key again (or Enter) approves, anything
  * else cancels. The approve goes to the row the confirm was opened for (`target`), not the selected one.
  */
@@ -155,6 +165,7 @@ export function keyAction(key, it, { asking = false } = {}) {
     return l ? { do: "open", url: l.url } : null;
   }
   if (k === "enter" || k === "p") return it.kind === "pr" ? { do: "open", url: it.url } : it.briefFile || it.brief ? { do: "brief" } : null;
+  if (k === "a" && it.kind === "needs") return { do: "say", text: `${it.key}: ${NEEDS_HOW}.` };
   if (k === "a") return it.kind === "pr" || it.kind === "stuck" ? null : { do: "ask" };
   if (k === "f") return it.kind === "stuck" ? { do: "ask" } : null;
   if (k === "b") return it.kind === "pr" || it.kind === "stuck" ? null : { do: "back" };

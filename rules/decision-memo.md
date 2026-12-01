@@ -119,6 +119,15 @@ memo, **at the top of its body**, above everything else:
 The Waiting-for-you pane shows that memo first on the PR's row, above its link. With no memo it shows the gate
 reviewer's sentences; with neither it says `No memo: ask the CEO.`, so a missing memo is seen, not guessed at.
 
+## 3b. Anything else: "Needs you"
+
+When an agent needs him for anything the gates do not show (a rule that wants his approval on GitHub, a key, a
+login, a yes on money), its report, closing note or PR body says so in a paragraph that **opens with
+`Needs you:`** and the one thing to do, first sentence first ("Needs you: approve this PR on GitHub so the YouTube
+rows can post."). A heading `## Needs you` (or his name) with a list below it works too. The Waiting-for-you pane
+lists every such task and PR with that sentence as its reason, and every task blocked on a question to him; one
+"Needs you" further down a note is enough, but the top is where he reads it.
+
 ```markdown
 ## Ask
 Approve: the merge gate keeps your approval when main is merged into a waiting PR.

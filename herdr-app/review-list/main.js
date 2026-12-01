@@ -130,6 +130,8 @@ export default class ReviewList extends View {
     } else if (a.do === "brief") {
       const [cmd, ...args] = kitArgv(this.cfg, "doc", it.id);
       run("tab.new", { name: `review ${it.key}`, argv: [cmd, ...args] });
+    } else if (a.do === "say") {
+      this.status = a.text;
     } else if (a.do === "ask") {
       this.asking = it;
       this.status = confirmText(it);

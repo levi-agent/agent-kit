@@ -14,6 +14,9 @@
  *   new dependency    a changed package.json gains a runtime dependency (dependencies, peerDependencies),
  *                     or the repo's own `new dependency` status is not green.
  *   repo needs review the repo is in AGENT_KIT_REVIEW_REPOS (every PR there needs the owner's yes).
+ *   needs you         its body, or its board task's closing note or report, asks for him: a paragraph that opens with
+ *                     "Needs you" (review.mjs needsYou; KIT-25: MB-669's PR 777 needed him for the channels post rule,
+ *                     which no CODEOWNERS path or dependency shows).
  * The owner's approval at the PR's head commit lifts the gate reasons, and so does an approval at an earlier commit
  * when everything after it is a merge from the base branch that leaves the PR's diff as he approved it
  * (hooks/merge-gate-approval.mjs, ctx.carried); his "changes requested" puts the
@@ -24,7 +27,7 @@
 import { createHash } from 'node:crypto'
 import { approvalCarries } from '../../hooks/merge-gate-approval.mjs'
 import { section } from './review-check.mjs'
-import { memoSummary } from './review.mjs'
+import { memoSummary, needsYou } from './review.mjs'
 
 // ---------- CODEOWNERS ----------
 
@@ -228,6 +231,11 @@ export function judge(pr, repo, ctx) {
   if (own === 'red') gate.push("new dependency (the repo's check is not green)")
   else if (own === null && (ctx.deps ?? []).length) gate.push(`new dependency: ${ctx.deps.slice(0, 3).join(', ')}${ctx.deps.length > 3 ? ` (+${ctx.deps.length - 3})` : ''}`)
   if (ctx.repoNeeds) gate.push('repo needs your review')
+  // The PR's own words first: its body, else its task's note or report.
+  const names = [owner, ...(ctx.names ?? [])].filter(Boolean)
+  const body = needsYou(pr.body, names)
+  const asked = body ?? needsYou(ctx.report ?? '', names)
+  if (asked) gate.push(`needs you${body ? '' : ' (its task)'}: ${asked.line || (body ? 'its body asks for your approval' : 'its task asks for you')}`)
   // His yes at the head commit lifts the gate; a push after it puts the PR back, unless it only merged the base in.
   if (verdict?.state !== 'APPROVED' || !(verdict.atHead || ctx.carried)) why.push(...gate)
   if (!why.length) return null
@@ -276,12 +284,16 @@ export function judge(pr, repo, ctx) {
  * Every PR that waits for the owner, oldest first, and what could not be read.
  * io: { gh(args) → Promise<string> (throws when gh fails), repos: [{ name, root }], remote(root) → string,
  *       rows: the board's task rows (list --json), readReport(taskId) → string, env, agents: [logins], now }
- * Answers { items, errors: ['repo: why'] }.
+ *       ownerNames: his names as notes write them (Christoph), beside AGENT_KIT_REVIEW_OWNER_NAME
+ * Answers { items, errors: ['repo: why'], answered: [the URLs of open PRs he approved at the head or sent back] }.
  */
-export async function collectPrs({ gh, repos, remote, rows = [], readReport = () => '', env = {}, agents = [] }) {
+export async function collectPrs({ gh, repos, remote, rows = [], readReport = () => '', env = {}, agents = [], ownerNames = [] }) {
   const owner = (env.AGENT_KIT_REVIEW_OWNER ?? '').trim().toLowerCase()
   const everyPr = new Set(csv(env.AGENT_KIT_REVIEW_REPOS))
   const known = [...new Set([...agents, ...csv(env.AGENT_KIT_REVIEW_AGENTS)])]
+  const names = [...new Set([...csv(env.AGENT_KIT_REVIEW_OWNER_NAME), ...ownerNames.map((n) => String(n).trim().toLowerCase()).filter(Boolean)])]
+  // The open PRs he has answered: approved at the head (or carried over base merges), or sent back.
+  const answered = []
   const byUrl = new Map(rows.filter((r) => r?.pr).map((r) => [r.pr, r]))
   const items = []
   const errors = []
@@ -338,7 +350,9 @@ export async function collectPrs({ gh, repos, remote, rows = [], readReport = ()
               carried = (await approvalCarries({ api, repo: slug, base: pr.baseRefName, approved: verdict.commit, head: pr.headRefOid })).carried
             } catch {}
           }
+          if ((verdict?.state === 'CHANGES_REQUESTED' || (verdict?.state === 'APPROVED' && (verdict.atHead || carried)))) answered.push(pr.url)
           const item = judge(pr, r, {
+            names,
             carried,
             owner,
             agents: known,
@@ -355,7 +369,7 @@ export async function collectPrs({ gh, repos, remote, rows = [], readReport = ()
       }
     }),
   )
-  return { items: items.sort((a, b) => (a.at || 0) - (b.at || 0)), errors: errors.sort() }
+  return { items: items.sort((a, b) => (a.at || 0) - (b.at || 0)), errors: errors.sort(), answered: answered.sort() }
 }
 
 /**

@@ -275,6 +275,21 @@ Screen work without a spec still gets its design approved first ([`rules/design-
 and PRs that need his approval on GitHub (a CODEOWNERS path, a new runtime dependency) show in the same
 list: approve them there with a key, comment, or ask for changes (GitHub rows below).
 
+**Every "Needs you".** Whatever else needs him shows too, as a `needs` row with its reason (KIT-25):
+- a board task blocked on him (the board's stage `asks`): a question (`asks you: …`), a login or a key, his OK;
+- a board task whose report or closing note has a paragraph that opens with `Needs you` (the keyword of
+  [`rules/decision-memo.md`](rules/decision-memo.md) §3b), also `Needs the owner` or `Needs <his name>` as a
+  heading or bold. His names: `AGENT_KIT_REVIEW_OWNER_NAME` (comma list), `name` in
+  `~/.config/agent-kit/review.json`, and `review.owner` or `linear.owner` in the `agent-kit.config.json` of every repo the
+  board knows (its `repos.json`), wherever the list runs. Not while its agent works:
+  its note is then from an earlier turn;
+- a PR whose body (or its task's note) has such a paragraph: a GitHub row with `needs you: …` among its why, even
+  without a gate path or a dependency (maelstrom PR 777 needed him for the channels post rule).
+
+A task's `needs` row and its waiting PR are one row, the PR's. Once he approved that PR at its head (or sent it
+back), a note that asks for the PR's approval no longer waits for him. On a `needs` row nothing approves: `a` says
+so, `b` sends his words to its agent (the answer to its question), `g` opens the board.
+
 ```
  Review list · 4 waiting (1 on GitHub)
  ──────────────────────────────────────────────────────────────
@@ -380,7 +395,8 @@ also waits on GitHub says so on both rows. Below the links comes the rest of the
 `agent-kit`; `AGENT_KIT_REVIEW_PANE_REPOS=a,b` overrides both, and with no config at all every repo shows. The
 header says the scope and how many rows the others have (`· maelstrom, agent-kit (R: all repos, 3 more)`).
 When more than one repo shows, the rows are grouped by repo, the repo with the newest row first, under a
-`── <repo> ──` line. `agent-kit review list` itself stays unfiltered.
+`── <repo> ──` line. `agent-kit review list` shows the same repos, read from where it runs, and says how many rows
+the others have; `--all` lists every repo.
 
 Links are always shown whole: each on a line of its own, broken without anything added when the pane is
 narrower than the URL, and a terminal hyperlink either way. The pane refreshes when the board writes a
@@ -436,9 +452,10 @@ config) opens it below the work board pane (else beside the focused pane), or fo
 - It finds Plannotator through herdr's plugin list, or `PLANNOTATOR_TUI_BIN`.
 - Each repo's CEO manual adds one line that points to the rules.
 
-`agent-kit review list [--json]` prints the same list, newest first (`--json` is
-`{ items, designs, prs, errors }`: `items` the whole list, `designs` every board task, `prs` the GitHub
-rows), `agent-kit review prs [--json]` only the PRs, `agent-kit review check <file> [--kind spec|result]`
+`agent-kit review list [--json] [--all]` prints the same list, newest first, for the pane's repos (`--all`: every
+repo; `--json` is `{ items, designs, prs, errors, answered, repos, hidden }`: `items` the whole list for those
+repos, `designs` every board task, `prs` the GitHub rows, `answered` the open PRs he approved at the head or sent
+back, `repos` the scope, `hidden` the rows of other repos), `agent-kit review prs [--json]` only the PRs, `agent-kit review check <file> [--kind spec|result]`
 what a brief or pitch still lacks (exit 1 on a gap), and `approve`, `back`, `annotate` and `notify` are the
 pane's actions as commands.
 
@@ -559,6 +576,8 @@ only the board's), whose latest word is not "changes requested", and one of thes
   `new dependency` check or status is trusted over this: red, it waits; green, it does not.
 - **repo needs your review**: the repo is in `AGENT_KIT_REVIEW_REPOS` (comma list of names or
   `owner/name`): every PR there needs him.
+- **needs you**: its body, else its board task's closing note or report, has a paragraph that opens with
+  `Needs you` (or `Needs <his name>`): the reason is its first sentence, `(its task)` when the task said it.
 
 His approval **at the PR's head commit** lifts the gate reasons; a push after it puts the PR back. An approval
 at an earlier commit counts too when every commit since is a merge from the base branch and the PR's own diff
