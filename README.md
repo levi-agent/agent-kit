@@ -18,6 +18,7 @@ agent in the repo.
 | `agent-kit stats [--json]` | Daily numbers: Claude Code tokens and lines, Cursor's AI lines, commits on `main` |
 | `agent-kit mail …` | The agents' AgentMail inbox |
 | `agent-kit migrations [--base origin/main] [--all] [--json]` | Checks every schema file changed against the base by the `data-schema` rules and names the reference and official skill each one needs; exit 1 on a failure |
+| `agent-kit router decide` / `replay` / `digest` / `mode` / `report` | The event router between the board and the CEO: rules merge the routine, drop repeats, retry a mechanical failure once and hand the owner his own asks; the CEO is woken for exceptions plus a 2-hourly digest. Off by default, then shadow, then live, one switch (`docs/router.md`) |
 | `agent-kit orca install` / `update` / `init` / `theme` / `config` / `ceo` / `release` | The Orca HQ from the kit: the Human in the loop, agentsgym and Hindsight plugins from this repo's catalog (updates reach every Mac on their own), the repo's own theme built from its brand tokens, `orca.yaml` and the run rules; every company value from the `orca` block of `agent-kit.config.json` (`docs/orca.md`); `orca ceo` keeps the CEO's pinned worktree, terminal and daily `/clear` |
 | `agent-kit sync <repo>` | Vendor this kit into a repo |
 | `terminal/install.sh` | The shared terminal setup: Ghostty, herdr's config, the theme switch, Raycast commands for the Mac minis (`terminal/README.md`) |

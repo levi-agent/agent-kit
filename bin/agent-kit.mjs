@@ -13,6 +13,7 @@
  *   agent-kit plan-review …   a plan or an OpenSpec change to the owner in Plannotator, over his tailnet
  *   agent-kit spec archive    archive a shipped OpenSpec change, never one with unticked tasks
  *   agent-kit orca …          the Orca HQ: plugins, theme and run rules from the catalog, per this repo's config
+ *   agent-kit router …        the event router: rules first, the CEO for exceptions (docs/router.md)
  *   agent-kit sync <repo>     vendor this kit into a repo (run from the kit's checkout)
  *
  * Each command is a module in src/ that reads its own arguments; this file
@@ -30,6 +31,7 @@ const COMMANDS = {
   'plan-review': '../src/plan-review.mjs',
   spec: '../src/spec.mjs',
   orca: '../src/orca.mjs',
+  router: '../src/router.mjs',
   sync: '../src/sync.mjs',
 }
 

@@ -24,6 +24,7 @@
  *     "schema": { "engines": { "d1": ["apps/api/migrations/*.sql"] },          // read by `agent-kit migrations`
  *                 "allowlist": "scripts/migrations-allowlist.json", "base": "origin/main" },  // itself, see src/lib/migrations.mjs
  *     "orca": { "plugins": ["human-in-the-loop"], "theme": { "name": "Acme" } },   // `agent-kit orca`, see src/lib/orca-hq.mjs
+ *     "router": { "mode": "shadow", "userFacing": { "paths": ["^apps/[^/]+/src/"] }, "digest": { "from": 8, "to": 22 } },   // `agent-kit router`, docs/router.md
  *     "bootstrap": ["pnpm", "worktree:prepare"]          // prepares a new checkout
  *   }
  *
@@ -114,5 +115,7 @@ export const config = {
   },
   // Read by `agent-kit orca`: the Orca HQ (plugins, theme, run rules). Defaults are filled in src/lib/orca-hq.mjs.
   orca: raw.orca ?? {},
+  // Read by `agent-kit router`: the event router between the board and the CEO. Defaults: src/lib/router.mjs.
+  router: raw.router ?? {},
   bootstrap: raw.bootstrap,
 }

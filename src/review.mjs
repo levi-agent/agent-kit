@@ -43,6 +43,7 @@ import {
   merge,
   paneRepos,
   paneSpot,
+  routedAsks,
   sendBack as sendBackTo,
   toNotify,
 } from './lib/review.mjs'
@@ -134,7 +135,8 @@ function sendBack(b, it, text) {
   if (r.ok && it.kind === 'result' && it.reviewToken) writeJson(backsFile(), { ...readJson(backsFile(), {}), [it.id]: it.reviewToken })
   return r
 }
-const waiting = () => collect({ board, data, readFile, mtime, exists: existsSync, list, headOf, backAt, slugOf: (root) => slugOf(git(root)) ?? '', names: ownerNames() })
+const asksFile = join(env.AGENT_KIT_ROUTER_DIR || join(data, 'router'), 'asks.jsonl')
+const waiting = () => collect({ board, data, readFile, mtime, exists: existsSync, list, headOf, backAt, slugOf: (root) => slugOf(git(root)) ?? '', names: ownerNames(), asks: routedAsks(readFile(asksFile) ?? '') })
 const run = promisify(execFile)
 const gh = async (a) => (await run('gh', a, { maxBuffer: 32 * 1024 * 1024, timeout: 60 * 1000 })).stdout
 const git = (root) => {

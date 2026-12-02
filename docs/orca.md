@@ -127,6 +127,7 @@ Native: Orca does it. Plugin: the kit builds it. Gap: nothing does it yet; the c
 | Approve, send back an Orca task | Plugin | the panel starts a fresh agent in that worktree with the owner's words (`orca agent launch`) |
 | Company numbers | Plugin | agentsgym numbers: a native panel, since a protected dashboard cannot be framed |
 | Brain graph | Plugin | Hindsight graph, read through the brain gateway |
+| Event router: rules first, the CEO for exceptions | Kit | `agent-kit router` (`docs/router.md`); the watcher below passes each event to `router decide` and delivers to the CEO terminal only what comes back as `ceo` |
 | Watchdog: needs you, error, rate limited, cap reached | Company | each repo's own watcher (Maelstrom: the mini-keeper's `orca-watch`); `orca.watch` names it in the run rules |
 
 ## Development

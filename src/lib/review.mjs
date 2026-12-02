@@ -400,6 +400,18 @@ export function ownersResult({ note = '', description = '', said = '' } = {}) {
   return isPitch(note) || SPEC_MARKER.test(description) || isDesign(description) || Boolean(changeOf(`${note}\n${said}`))
 }
 
+/** The router's asks (asks.jsonl, one JSON object a line) as a list: the newest of each task. */
+export function routedAsks(text = '') {
+  const latest = new Map()
+  for (const line of String(text).split('\n')) {
+    try {
+      const a = JSON.parse(line)
+      if (a?.id) latest.set(a.id, a)
+    } catch {}
+  }
+  return [...latest.values()]
+}
+
 /** The board's PR for a task: `details` gives it as a URL (1.2.12), older ones as { url }. */
 export const prOf = (d) => (typeof d?.pr === 'string' ? d.pr : d?.pr?.url) || ''
 
@@ -531,8 +543,10 @@ export function needsItem(row, { dir, task = {}, readFile, mtime = () => null, n
  *       slugOf(checkout) → its GitHub owner/name (for a spec with no PR yet), now }
  * Every item has at least one link (links[0] is the one to open), else a finding says it has none.
  */
-export function collect({ board, data, readFile, mtime, exists = () => false, list = () => [], headOf = () => null, backAt = () => '', slugOf = () => '', names = [], now = Date.now() }) {
+export function collect({ board, data, readFile, mtime, exists = () => false, list = () => [], headOf = () => null, backAt = () => '', slugOf = () => '', names = [], now = Date.now(), asks = [] }) {
   const items = []
+  // What the event router (docs/router.md) held for the owner: a ready task the CEO may not merge (user-facing, a gate path).
+  const routed = new Map(asks.filter((a) => a?.id && a.kind === 'approve').map((a) => [a.id, a]))
   /** The fields every task row has, from the board's details and its task file. */
   const fieldsOf = (row, d, task) => ({
     id: row.id,
@@ -568,6 +582,7 @@ export function collect({ board, data, readFile, mtime, exists = () => false, li
     const needsOf = (d0 = null) => {
       const it = needsItem(row, { dir, task: taskFile(), readFile, mtime, names, now, details: () => d0 ?? board.details(row.id) })
       if (it) items.push({ ...fieldsOf(row, it.d, taskFile()), ...it.item })
+      return Boolean(it)
     }
     let msg = row.msg ?? ''
     let stopped = row.state === 'blocked' && !readyToApprove(row) ? kindOf(msg) : null
@@ -617,7 +632,23 @@ export function collect({ board, data, readFile, mtime, exists = () => false, li
     if (!d?.task) continue
     // The CEO's to approve, unless its note or report says it needs him (MB-669: "Needs you: approve this PR on GitHub").
     if ((ready || lost) && !ownersResult({ note: readFile(note) ?? '', description: `${taskFile().description ?? ''}\n${d.task.description ?? ''}`, said: taskFile().said ?? '' })) {
-      if (ready) needsOf(d)
+      if (ready && !needsOf(d) && routed.has(row.id)) {
+        const a = routed.get(row.id)
+        const note = readFile(join(dir, 'closing-note.md')) ?? ''
+        items.push({
+          ...fieldsOf(row, d, taskFile()),
+          kind: 'needs',
+          asks: false,
+          needs: a.why?.join('; ') || 'The router holds it for you',
+          ready: true,
+          msg: '',
+          why: [`held for you by the router: ${(a.why ?? []).join('; ')}`],
+          line: d.task.title || row.title || '',
+          brief: a.memo || note,
+          briefFile: !a.memo && note ? join(dir, 'closing-note.md') : '',
+          at: Math.max(ms(a.at), mtime(join(dir, 'closing-note.md')) || 0) || now,
+        })
+      }
       continue
     }
     // Still the work the board reviewed, and not sent back since: else it is the agent's unfinished turn, and
