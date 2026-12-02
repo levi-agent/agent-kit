@@ -29,13 +29,16 @@ import {
   update,
 } from 'orca'
 import { COMPANY } from './config'
+import { inScope } from './rows'
 import type { Row as Item, ProductStage, Snapshot } from './protocol'
 import { gridOf } from './stages'
 
-const REFRESH_MS = 3 * 60_000
+const REFRESH_MS = 60_000
 
 const snap = atom<Snapshot | null>(null)
 const loading = atom(false)
+/** Show every repo's PRs, not just the company's own (config repos). */
+const allRepos = atom(false)
 /** Per row: the confirm step of approve, the send-back draft, the last outcome. */
 const confirming = atom<string>('')
 /** The lane in view (the sidebar opens on Approve) and the ask opened in the detail ('' for none). */
@@ -580,7 +583,10 @@ function whenToLook(hours: number[]): string {
 export default function Panel() {
   const s = read(snap)
   const busy = read(loading)
-  const rows = s?.rows ?? []
+  const every = s?.rows ?? []
+  const all = read(allRepos)
+  const rows = inScope(every, all, s?.repos ?? [])
+  const hidden = every.length - inScope(every, false, s?.repos ?? []).length
   const open = rows.find((r) => r.id === read(openId))
   const byLane = (l: Lane) => rows.filter((r) => laneOf(r) === l)
   const approveRows = byLane('approve')
@@ -595,6 +601,11 @@ export default function Panel() {
         <Heading level={2}>Human in the loop</Heading>
         <Row gap="xs">
           {busy ? <Spinner label="Reading" labelHidden /> : null}
+          {hidden > 0 || all ? (
+            <Button size="sm" variant="ghost" onPress={() => set(allRepos, !all)}>
+              {all ? 'Default repos' : `All repos (+${hidden})`}
+            </Button>
+          ) : null}
           <Button size="sm" variant="ghost" icon="refresh" onPress={() => load(true)}>
             Refresh
           </Button>

@@ -74,6 +74,7 @@ export function orcaRows(
       rank: k.kind === 'spec' ? 100 : k.kind === 'result' ? 80 : 85,
       task: '',
       product: slug.split('/')[1] ?? '',
+      repo: slug.split('/')[1] ?? '',
       line: k.line,
       why: k.why,
       summary: note?.text ?? '',

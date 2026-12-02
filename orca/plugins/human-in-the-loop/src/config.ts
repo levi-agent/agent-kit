@@ -2,7 +2,6 @@
 // machine's HQ config (`~/.orca-hq/config.json`, written by `agent-kit orca install` from the repo's
 // agent-kit.config.json "orca" block), so one plugin serves every company. The code reads nothing else
 // of the kind. Plugin settings (manifest) still win over the HQ config.
-import { readFile } from 'node:fs/promises'
 
 export const COMPANY = {
   /** The owner's first name, as the prompts to agents and the notes to the board say it. */
@@ -36,6 +35,8 @@ export const COMPANY = {
   },
   /** The log of when asks open and close (and the Results lane) keeps this much. */
   log: { keepMs: 60 * 24 * 3_600_000, max: 3000 },
+  /** Repos the panel shows by default (a toggle shows all); empty: no filter. Filled from the HQ config. */
+  repos: [] as string[],
   /** How many cards a lane shows before the short rows. */
   cards: 3,
 }
@@ -55,6 +56,7 @@ export function applyHq(hq: Hq): void {
   if (epilogue) COMPANY.epilogue = epilogue
   const owner = str(hq.owner)
   if (owner) COMPANY.owner = owner
+  if (Array.isArray(hq.repos)) COMPANY.repos = hq.repos.map(String)
   if (hq.refPrefix && typeof hq.refPrefix === 'object') COMPANY.refPrefix = { ...hq.refPrefix }
   for (const key of [
     'repoPath',
@@ -82,6 +84,8 @@ export function applyHq(hq: Hq): void {
 /** Reads the HQ config when there is one; a missing or broken file leaves the values as they are. */
 export async function loadCompany(path: string = hqConfigPath()): Promise<void> {
   try {
+    // Imported here, not at the top: the panel frame (a browser) imports this file for COMPANY.cards.
+    const { readFile } = await import('node:fs/promises')
     applyHq(JSON.parse(await readFile(path, 'utf8')))
   } catch {
     /* no HQ config on this machine: settings and neutral defaults */

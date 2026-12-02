@@ -39,3 +39,9 @@ The kit's `scripts/gates.sh` runs test, check and validate for every plugin when
 MB-681 adds the board's `You:` tasks and agent asks (`herdr-projects list --json`) as the Do group, Done
 and feedback buttons, the status bar count, cached rows first, and `sshHost` (run the commands on the mini
 from another Mac). Groups and ranking: the company repo's docs/orca.md, "Panels".
+
+## Repos and refresh
+
+With `repos` in the company's `orca` block (`agent-kit.config.json`), the panel and the status bar count show
+those repos' PRs by default; the "All repos (+n)" button shows every repo. Empty `repos`: no filter. The
+worker and an open panel read again every minute, and right after a Done or send back.

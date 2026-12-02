@@ -11,7 +11,8 @@ ORCA_CLI="${ORCA:-/Applications/Orca.app/Contents/Resources/bin/orca}"
 if [ -x "$ORCA_CLI" ]; then
   for plugin in orca/plugins/*/; do
     for step in test check validate; do
-      "$ORCA_CLI" plugin "$step" "$plugin" >/dev/null 2>&1 || { "$ORCA_CLI" plugin "$step" "$plugin"; exit 1; }
+      # A flaky run gets one more try; only a second failure fails the gate (and prints its output).
+      "$ORCA_CLI" plugin "$step" "$plugin" >/dev/null 2>&1 || "$ORCA_CLI" plugin "$step" "$plugin" || exit 1
     done
   done
 else

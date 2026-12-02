@@ -86,6 +86,7 @@ export function toRows(data: unknown): Row[] {
         unblocks: place.unblocks,
         rank: place.weight,
         product: str(it.product) || str(it.repo),
+        ...(str(it.repo) ? { repo: str(it.repo) } : {}),
         line: str(it.line) || str(it.title),
         why: whyOf(it),
         summary: summaryOf(it),
@@ -155,6 +156,7 @@ export function boardRows(tasks: unknown, skip: Set<string>, now = Date.now()): 
       unblocks,
       rank: (you ? 60 : 85) + (URGENT.test(title + ' ' + str(t.msg)) ? 15 : 0),
       product: repo,
+      repo,
       line: title.replace(/^you:\s*/i, ''),
       why: str(t.msg) || (you ? 'Only you can do this' : 'An agent asked and waits'),
       summary: desc,
@@ -189,4 +191,14 @@ export function partialOf(data: unknown): string[] {
   const errors = data && typeof data === 'object' ? (data as Json).errors : null
   if (!Array.isArray(errors)) return []
   return errors.map((e) => (typeof e === 'string' ? e : JSON.stringify(e))).slice(0, 5)
+}
+
+/** The rows of the default repos (config `repos`), or all of them; rows with no repo always show. */
+export function inScope(rows: Row[], all: boolean, repos: readonly string[] = COMPANY.repos): Row[] {
+  if (all || !repos.length) return rows
+  const want = new Set(repos.map((r) => r.toLowerCase()))
+  return rows.filter((r) => {
+    const repo = (r.repo ?? '').toLowerCase()
+    return !repo || want.has(repo)
+  })
 }

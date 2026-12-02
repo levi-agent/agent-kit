@@ -13,6 +13,8 @@ export interface Row {
   /** Higher first within a group: what it unblocks, then how long it waits. */
   rank: number
   product: string
+  /** The GitHub repo a review row belongs to; the repo filter reads it; none: always shown. */
+  repo?: string
   /** One line: what it is. */
   line: string
   /** Why it needs him, one line: the gate reason, the board's word. */
@@ -68,6 +70,8 @@ export interface Snapshot {
   error: string
   /** Repos the review list could not read (agent-kit's `errors`). */
   partial: string[]
+  /** The repos shown by default (the HQ config's `repos`, known to the worker only); empty: all. */
+  repos?: string[]
   /** Each product's stage today; empty before the first read of the loop. */
   stages?: ProductStage[]
   /** His 'last looked' mark, ms: Results are the asks closed after it. */

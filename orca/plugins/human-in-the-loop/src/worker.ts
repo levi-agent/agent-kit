@@ -9,14 +9,14 @@ import { ORCA_ID, orcaPrompt, orcaRows } from './orca-rows'
 import { COMPANY, loadCompany } from './config'
 import { arrivalHours, heat, results, updateLog } from './log'
 import type { ActionResult, LogEntry, ProductStage, Row, Snapshot } from './protocol'
-import { type BoardTask, boardRows, order, partialOf, toRows } from './rows'
+import { type BoardTask, boardRows, inScope, order, partialOf, toRows } from './rows'
 import { stagesOf, withStages } from './stages'
 
 const LAST = 'last'
 const LOG = 'log'
 const LOOKED = 'looked'
 const STAGES = 'stages'
-const REFRESH_MS = 3 * 60_000
+const REFRESH_MS = 60_000
 const EMPTY: Snapshot = { rows: [], at: 0, error: '', partial: [] }
 // The app's own environment has no login shell: Homebrew (node, gh, pnpm) must be on PATH.
 const PATH = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(
@@ -228,8 +228,9 @@ export function activateWith(
   /** The status bar item: how many things wait for him, so he sees it without opening the panel. */
   const showCount = (snap: Snapshot) => {
     if (!snap.at) return
-    const n = snap.rows.length
-    const act = snap.rows.filter((r) => r.group !== 'do').length
+    const rows = inScope(snap.rows, false)
+    const n = rows.length
+    const act = rows.filter((r) => r.group !== 'do').length
     void Promise.resolve(
       orca.statusBar?.update({
         id: 'waiting',
@@ -296,7 +297,7 @@ export function activateWith(
         const complete = !partial.some((p) => !p.startsWith('stages:'))
         const log = updateLog(((await orca.storage.get(LOG)) as LogEntry[] | null) ?? [], rows, Date.now(), complete)
         await orca.storage.set(LOG, log as never)
-        snap = { rows, at: Date.now(), error: '', partial, stages, ...(await lookedOf(log)) }
+        snap = { rows, at: Date.now(), error: '', partial, repos: COMPANY.repos, stages, ...(await lookedOf(log)) }
       } catch (e) {
         const last = await lastOf(orca)
         snap = { ...last, error: e instanceof Error ? e.message : String(e) }

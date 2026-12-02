@@ -2,6 +2,7 @@
 import { assert, test } from 'orca/testing'
 import { arrivalHours, heat, results, updateLog } from './log'
 import type { LogEntry, ProductStage, Row } from './protocol'
+import { inScope } from './rows'
 import { gridOf, stageFor, stagesOf, withStages } from './stages'
 
 const row = (over: Partial<Row>): Row => ({
@@ -113,4 +114,17 @@ test('heat counts an ask in every hour it was open and marks hours to come', () 
   assert.equal(today[12], 1)
   assert.equal(today[13], -1)
   assert.equal(g[5][9], 0)
+})
+
+test('the repo filter keeps the configured repos by default and shows all on request', () => {
+  const rows = [
+    row({ id: 'a', repo: 'maelstrom' }),
+    row({ id: 'b', repo: 'agent-kit' }),
+    row({ id: 'c', repo: 'leverage', product: 'leverage' }),
+    row({ id: 'd', repo: undefined }),
+  ]
+  const repos = ['maelstrom', 'agent-kit']
+  assert.deepEqual(inScope(rows, false, repos).map((r) => r.id), ['a', 'b', 'd'])
+  assert.deepEqual(inScope(rows, true, repos).map((r) => r.id), ['a', 'b', 'c', 'd'])
+  assert.deepEqual(inScope(rows, false, []).map((r) => r.id), ['a', 'b', 'c', 'd'])
 })

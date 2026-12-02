@@ -7,6 +7,7 @@
  *     "plugins": ["human-in-the-loop", "agentsgym-numbers", "hindsight-graph"],   // default: the first
  *     "board": "/Users/me/.herdr-projects/data",         // the work board's data folder
  *     "refPrefix": { "acme": "AC" },                     // board task acme/12 shown as AC-12
+ *     "repos": ["acme", "agent-kit"],                     // repos whose PRs the HITL panel shows by default (empty: all)
  *     "stages": { "command": ["scripts/loop.mjs", "stages", "--json"], "order": [...], "none": "company",
  *                 "hints": [{ "stage": "monetise", "words": "\\b(ads?|paid)\\b" }] },
  *     "agentsgym": { "host": "https://t.example.com", "title": "Acme", "keys": ["AGENTSGYM_API_KEY"] },
@@ -43,6 +44,7 @@ export function orcaOf(config, raw = {}) {
     plugins,
     board: raw.board ?? null,
     refPrefix: raw.refPrefix ?? {},
+    repos: raw.repos ?? [],
     stages: raw.stages ?? null,
     agentsgym: raw.agentsgym ?? null,
     hindsight: raw.hindsight ?? null,
@@ -68,6 +70,7 @@ export function hqConfig(orca, { repoPath, home }) {
     epilogue: orca.epilogue,
     notesDir: `${home}/.orca-hq/notes`,
     refPrefix: orca.refPrefix,
+    repos: orca.repos,
   }
   if (orca.board) hq.boardPath = orca.board
   if (orca.ssh) hq.sshHost = orca.ssh
