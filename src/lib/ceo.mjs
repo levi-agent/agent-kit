@@ -4,9 +4,10 @@
  * both prepare the same tree the same way. ops/CEO.md is the manual.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { config, kitRoot, main } from '../config.mjs'
+import { writeSessionSettings } from './session-settings.mjs'
 
 export { main }
 
@@ -52,17 +53,22 @@ export function prepareTree() {
  * A repo with its own preparation names it (config `bootstrap`, e.g. Leverage's
  * `pnpm worktree:prepare`). Otherwise: dependencies, and the per-machine
  * approvals of project MCP servers (Playwright), which are gitignored. `.env`
- * needs nothing: repo-env.mjs reads the main checkout's.
+ * needs nothing: repo-env.mjs reads the main checkout's. Every checkout, own
+ * bootstrap or not, gets the kit's session settings (no idle compaction).
  */
 export function bootstrapCheckout(dir) {
   if (config.bootstrap) {
     const [cmd, ...args] = config.bootstrap
     spawnSync(cmd, args, { cwd: dir, stdio: 'ignore' })
+    if (dir !== main) writeSessionSettings(dir) // after the repo's own step, which may write the file
     return
   }
   const local = join(main, '.claude/settings.local.json')
-  if (existsSync(local) && dir !== main)
+  if (existsSync(local) && dir !== main) {
+    mkdirSync(join(dir, '.claude'), { recursive: true })
     copyFileSync(local, join(dir, '.claude/settings.local.json'))
+  }
+  if (dir !== main) writeSessionSettings(dir)
   spawnSync('pnpm', ['install', '--frozen-lockfile', '--silent'], { cwd: dir, stdio: 'ignore' })
 }
 
