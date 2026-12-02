@@ -83,6 +83,32 @@
       ],
       "releases": [
         {
+          "version": "0.8.0",
+          "commit": "087595b3fe3b18496dfea17be3935189ef63635d",
+          "contentHash": "48171c130884720a63eac74859013f470ba65fc788741e7b2e4c0d7c8f434fd3",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.248",
+          "name": "Human in the loop",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "Human in the loop"
+            },
+            {
+              "kind": "commands",
+              "name": "Waiting for you"
+            },
+            {
+              "kind": "statusBarItems",
+              "name": "Waiting for you"
+            }
+          ],
+          "capabilities": [
+            "storage:own",
+            "settings:own"
+          ]
+        },
+        {
           "version": "0.7.0",
           "commit": "ee3e99b6ed9f2a973341ffbd1c13301f64a66fc5",
           "contentHash": "e8b202b047ecba1c5cc660c1053a7690fac2b27986dfebb055a7936b9912481e",
