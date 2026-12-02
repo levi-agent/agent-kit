@@ -4,3 +4,16 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 node scripts/check-public.mjs
 npm test
+
+# Orca plugins (orca/plugins) test only through Orca's own runner, so only where the Orca CLI is
+# (the Mac mini); CI has none. Each plugin's tests, then its panel scenarios and manifest.
+ORCA_CLI="${ORCA:-/Applications/Orca.app/Contents/Resources/bin/orca}"
+if [ -x "$ORCA_CLI" ]; then
+  for plugin in orca/plugins/*/; do
+    for step in test check validate; do
+      "$ORCA_CLI" plugin "$step" "$plugin" >/dev/null 2>&1 || { "$ORCA_CLI" plugin "$step" "$plugin"; exit 1; }
+    done
+  done
+else
+  echo "gates: Orca CLI not found, plugin tests skipped"
+fi

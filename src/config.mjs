@@ -23,6 +23,7 @@
  *                  "stats": { "products": [{ "name": "App", "site": "..." }] } },   // daily-log skill; stats: see README
  *     "schema": { "engines": { "d1": ["apps/api/migrations/*.sql"] },          // read by `agent-kit migrations`
  *                 "allowlist": "scripts/migrations-allowlist.json", "base": "origin/main" },  // itself, see src/lib/migrations.mjs
+ *     "orca": { "plugins": ["human-in-the-loop"], "theme": { "name": "Acme" } },   // `agent-kit orca`, see src/lib/orca-hq.mjs
  *     "bootstrap": ["pnpm", "worktree:prepare"]          // prepares a new checkout
  *   }
  *
@@ -111,5 +112,7 @@ export const config = {
     // The Stats block (see README): products, an analytics source, an optional challenge. Secrets only by env var name.
     stats: raw.daylog?.stats ?? null,
   },
+  // Read by `agent-kit orca`: the Orca HQ (plugins, theme, run rules). Defaults are filled in src/lib/orca-hq.mjs.
+  orca: raw.orca ?? {},
   bootstrap: raw.bootstrap,
 }

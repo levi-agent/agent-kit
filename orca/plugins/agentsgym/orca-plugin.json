@@ -1,0 +1,41 @@
+{
+  "manifestVersion": 2,
+  "id": "agentsgym-numbers",
+  "name": "agentsgym numbers",
+  "version": "0.3.0",
+  "description": "The company's numbers from agentsgym: visitors, sign-ups, revenue, Google clicks, the Distribution Score and every site. Read-only. A native panel, because a protected dashboard cannot be framed.",
+  "engines": {
+    "orca": ">=1.4.246"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "agentsgym",
+        "title": "agentsgym",
+        "icon": "bar-chart-3",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "settings": [
+      {
+        "key": "repoPath",
+        "title": "Company checkout",
+        "description": "The checkout whose .env holds the agentsgym key. Nothing else is read from it. Empty: the HQ config (~/.orca-hq/config.json).",
+        "type": "string",
+        "default": ""
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    }
+  ]
+}

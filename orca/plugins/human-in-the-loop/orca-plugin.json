@@ -1,0 +1,92 @@
+{
+  "manifestVersion": 2,
+  "id": "human-in-the-loop",
+  "name": "Human in the loop",
+  "version": "0.7.0",
+  "description": "Everything that waits for the owner, in three groups: decide (specs, designs, plans, questions), approve (results, PRs, permissions) and do (accounts, logins, keys: the board's You: tasks), from the board, Orca's own worktrees and GitHub, with the product stage each ask unblocks. Company values come from the HQ config that agent-kit orca install writes.",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "human-in-the-loop",
+        "title": "Human in the loop",
+        "icon": "flag",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "commands": [
+      {
+        "id": "open",
+        "title": "Waiting for you",
+        "action": "sidebar.right.toggle"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "waiting",
+        "text": "Waiting for you",
+        "icon": "flag",
+        "tooltip": "What waits for you. Press to open the right sidebar, then the flag tab.",
+        "command": "open"
+      }
+    ],
+    "settings": [
+      {
+        "key": "repoPath",
+        "title": "Company checkout",
+        "description": "The checkout whose vendored agent-kit reads the review list. Empty: the HQ config (~/.orca-hq/config.json, written by agent-kit orca install).",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "boardPath",
+        "title": "Work board data folder",
+        "description": "The work board's data folder: its bin/herdr-projects lists the You: tasks and agent asks. Empty: the HQ config (~/.orca-hq/config.json, written by agent-kit orca install).",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "sshHost",
+        "title": "Run on another Mac over ssh",
+        "description": "Empty on the Orca host. On another Mac: the host's ssh name (for example user@mini over Tailscale), so the board, GitHub login and checkout there are used; the paths are then the host's paths. Empty: the HQ config (~/.orca-hq/config.json, written by agent-kit orca install).",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "orcaPath",
+        "title": "Orca CLI",
+        "description": "The orca binary that lists Orca worktrees and starts their agents. Empty: the HQ config (~/.orca-hq/config.json, written by agent-kit orca install). Else the app bundle.",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "notesDir",
+        "title": "Orca notes",
+        "description": "Where Orca agents write their closing notes (the epilogue, step 8). Empty: the HQ config (~/.orca-hq/config.json, written by agent-kit orca install).",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "nodePath",
+        "title": "Node",
+        "description": "The node binary that runs agent-kit. Empty: the HQ config (~/.orca-hq/config.json, written by agent-kit orca install). Else /opt/homebrew/bin/node.",
+        "type": "string",
+        "default": ""
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    }
+  ]
+}

@@ -1,0 +1,89 @@
+// Everything company-specific lives here. The values are neutral; `loadCompany` fills them from the
+// machine's HQ config (`~/.orca-hq/config.json`, written by `agent-kit orca install` from the repo's
+// agent-kit.config.json "orca" block), so one plugin serves every company. The code reads nothing else
+// of the kind. Plugin settings (manifest) still win over the HQ config.
+import { readFile } from 'node:fs/promises'
+
+export const COMPANY = {
+  /** The owner's first name, as the prompts to agents and the notes to the board say it. */
+  owner: 'the owner',
+  /** The run rules file in the repo that Orca agents follow (agent-kit orca install writes it). */
+  epilogue: 'ops/orca/automation-epilogue.md',
+  /** Board task ids (`acme/702`) shown as `AC-702`: repo name to the prefix people say. */
+  refPrefix: {} as Record<string, string>,
+  /** Where the repo, node, the board and Orca's notes live on the Orca host (manifest settings override). */
+  defaults: {
+    repoPath: '',
+    nodePath: '/opt/homebrew/bin/node',
+    boardPath: '',
+    orcaPath: '/Applications/Orca.app/Contents/Resources/bin/orca',
+    notesDir: '',
+    sshHost: '',
+  },
+  /** The loop's stages, read per product by this command in `repoPath` (empty command: no stage data). */
+  stages: {
+    order: ['build', 'launch', 'proof', 'monetise', 'scale'],
+    command: [] as string[],
+    /** Stages change slowly: read them at most this often. */
+    maxAgeMs: 60 * 60_000,
+    /** Words in an ask that say it unblocks a later stage than its product is in today. */
+    hints: [
+      { stage: 'monetise', words: /\b(ads?|paid)\b/i },
+      { stage: 'launch', words: /\b(launch|upload|post|publish|go-live|distribution)\b/i },
+    ] as { stage: string; words: RegExp }[],
+    /** The row label for asks that belong to no product (the company itself). */
+    none: 'company',
+  },
+  /** The log of when asks open and close (and the Results lane) keeps this much. */
+  log: { keepMs: 60 * 24 * 3_600_000, max: 3000 },
+  /** How many cards a lane shows before the short rows. */
+  cards: 3,
+}
+
+/** Where `agent-kit orca install` writes this machine's HQ config. */
+export function hqConfigPath(env: Record<string, string | undefined> = process.env): string {
+  return env.ORCA_HQ_CONFIG || `${env.HOME ?? ''}/.orca-hq/config.json`
+}
+
+// biome-ignore lint/suspicious/noExplicitAny: a parsed JSON file, checked key by key below
+type Hq = Record<string, any>
+
+/** Merges an HQ config (the parsed file) into COMPANY. Unknown or mistyped keys are ignored. */
+export function applyHq(hq: Hq): void {
+  const str = (v: unknown) => (typeof v === 'string' ? v : undefined)
+  const epilogue = str(hq.epilogue)
+  if (epilogue) COMPANY.epilogue = epilogue
+  const owner = str(hq.owner)
+  if (owner) COMPANY.owner = owner
+  if (hq.refPrefix && typeof hq.refPrefix === 'object') COMPANY.refPrefix = { ...hq.refPrefix }
+  for (const key of [
+    'repoPath',
+    'nodePath',
+    'boardPath',
+    'orcaPath',
+    'notesDir',
+    'sshHost',
+  ] as const) {
+    const v = str(hq[key])
+    if (v) COMPANY.defaults[key] = v
+  }
+  const s = hq.stages
+  if (s && typeof s === 'object') {
+    if (Array.isArray(s.order) && s.order.length) COMPANY.stages.order = s.order.map(String)
+    if (Array.isArray(s.command)) COMPANY.stages.command = s.command.map(String)
+    if (typeof s.none === 'string' && s.none) COMPANY.stages.none = s.none
+    if (Array.isArray(s.hints))
+      COMPANY.stages.hints = s.hints
+        .filter((h: Hq) => h && typeof h.stage === 'string' && typeof h.words === 'string')
+        .map((h: Hq) => ({ stage: h.stage, words: new RegExp(h.words, 'i') }))
+  }
+}
+
+/** Reads the HQ config when there is one; a missing or broken file leaves the values as they are. */
+export async function loadCompany(path: string = hqConfigPath()): Promise<void> {
+  try {
+    applyHq(JSON.parse(await readFile(path, 'utf8')))
+  } catch {
+    /* no HQ config on this machine: settings and neutral defaults */
+  }
+}

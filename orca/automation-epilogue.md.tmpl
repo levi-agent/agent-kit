@@ -1,0 +1,40 @@
+# Orca run rules
+
+Every Orca automation and every task the CEO starts in Orca ends its prompt with
+"follow {{epilogue}}". The work board did these steps for its agents; in Orca the
+agent does them itself (agent-kit `docs/orca.md`, "herdr to Orca").
+
+1. **Where you are.** Orca made this worktree from `origin/main`{{setupSentence}} Work only here.
+   Temporary files go in `$TMPDIR/orca-<worktree name>/`; stop every server you started before you stop.
+2. **Branch.** Rename Orca's branch to the repo's rule before the first commit:
+   {{branchRule}}
+   Then `orca worktree set --worktree active --comment "<one line: what you do>"`.
+3. **Check.** A code change counts as done only when `{{check}}` passes. Run it before the PR; fix what fails.
+4. **PR.** {{prStep}} Title in Conventional Commits, and link it:
+   `orca worktree set --worktree active --pr <number>`.
+5. **Merge.** When the prompt says `Merge: itself`, or {{owner}} approved the result
+   in the Human in the loop panel (the prompt says so), CI is green and GitHub shows
+   their approval where {{mergeGate}} needs it:
+   `gh pr merge <n> --squash --delete-branch`, then step 9.
+   Otherwise hand it over for review (step 7).
+6. **Limits.** Two hours of work per run. A run that reaches it stops, says so in
+   its note, and leaves the work committed on its branch.
+7. **When you need {{owner}}**: do not ask in the session, nobody watches it.
+   Write the note (step 8) first; its part above `---` is the memo the panel shows
+   (a spec or result is a decision memo, `vendor/agent-kit/rules/decision-memo.md`).
+   Then mark the worktree, which puts it in the Human in the loop panel, and stop:
+   - a spec to approve before the build: `orca worktree set --worktree active
+     --unread --workspace-status in-review --comment "Spec: <one line>"`;
+   - a result to ship (PR open): the same with `--comment "Result: <one line>"`;
+   - a question, a login, a key: `--workspace-status todo --comment "Needs you: <why>"`.
+   The answer starts a fresh agent here with its words; read the note and go on.
+8. **Closing note.** Before you stop, write the summary (or the question) to
+   `~/.orca-hq/notes/<YYYY-MM-DD>-<worktree name>.md`, then append ONE line to the
+   CEO inbox, `{{inbox}}`, with the Write or Edit tool
+   or `node -e` (never a heredoc):
+   `{"at":"<ISO time>","id":"orca/<worktree name>","kind":"ready to approve|blocked|done","event":"ready to approve|needs you|done","title":"<PR title or the task>","msg":"<one line>","pr":"<url or empty>","note":"<path of the note>"}`.
+   It is the board's own line shape (`board-notify.sh`), so the CEO's run reads it
+   unchanged; the `orca/` id says where it came from.{{watchSentence}}
+9. **Done.** `orca worktree set --worktree active --workspace-status completed`
+   when the PR merged or no PR was needed. A worktree left neither completed nor
+   handed on (step 7) is reported as an error ten minutes after its agent ends.

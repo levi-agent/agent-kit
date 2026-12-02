@@ -1,0 +1,463 @@
+// The worker: runs agent-kit's review commands in the company's checkout on the Orca host (the
+// mini) and answers the panel. agent-kit holds every rule and guard (the herdr review pane uses
+// the same commands), so this file only runs them and reshapes the output.
+import { execFile } from 'node:child_process'
+import { appendFile, readdir, readFile, stat } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { OrcaWorkerApi } from 'orca/worker'
+import { ORCA_ID, orcaPrompt, orcaRows } from './orca-rows'
+import { COMPANY, loadCompany } from './config'
+import { arrivalHours, heat, results, updateLog } from './log'
+import type { ActionResult, LogEntry, ProductStage, Row, Snapshot } from './protocol'
+import { type BoardTask, boardRows, order, partialOf, toRows } from './rows'
+import { stagesOf, withStages } from './stages'
+
+const LAST = 'last'
+const LOG = 'log'
+const LOOKED = 'looked'
+const STAGES = 'stages'
+const REFRESH_MS = 3 * 60_000
+const EMPTY: Snapshot = { rows: [], at: 0, error: '', partial: [] }
+// The app's own environment has no login shell: Homebrew (node, gh, pnpm) must be on PATH.
+const PATH = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(
+  ':',
+)
+
+/** Runs a program with argv only (no shell) and answers its stdout; rejects with stderr. */
+export type Run = (file: string, args: string[], cwd: string, timeoutMs: number) => Promise<string>
+
+const realRun: Run = (file, args, cwd, timeoutMs) =>
+  new Promise((resolve, reject) => {
+    execFile(
+      file,
+      args,
+      {
+        cwd,
+        timeout: timeoutMs,
+        maxBuffer: 32 * 1024 * 1024,
+        env: { ...process.env, PATH: `${PATH}:${process.env.PATH ?? ''}` },
+      },
+      (err, stdout, stderr) => {
+        if (err)
+          reject(
+            new Error(
+              String(stderr || err.message)
+                .trim()
+                .split('\n')
+                .slice(-3)
+                .join(' '),
+            ),
+          )
+        else resolve(String(stdout))
+      },
+    )
+  })
+
+type Settings = {
+  repo: string
+  node: string
+  board: string
+  ssh: string
+  orca: string
+  notes: string
+}
+
+async function settingsOf(orca: OrcaWorkerApi): Promise<Settings> {
+  await loadCompany()
+  const s = (await orca.settings.get()) as Record<string, unknown>
+  const get = (key: string, fallback: string) =>
+    typeof s[key] === 'string' && s[key] ? (s[key] as string) : fallback
+  return {
+    repo: get('repoPath', COMPANY.defaults.repoPath),
+    node: get('nodePath', COMPANY.defaults.nodePath),
+    board: get('boardPath', COMPANY.defaults.boardPath),
+    ssh:
+      typeof s.sshHost === 'string' && s.sshHost.trim() ? s.sshHost.trim() : COMPANY.defaults.sshHost,
+    orca: get('orcaPath', COMPANY.defaults.orcaPath),
+    notes: get('notesDir', COMPANY.defaults.notesDir),
+  }
+}
+
+/** The newest note per worktree name: `<YYYY-MM-DD>-<name>.md`. Missing folder: none. */
+export type Notes = (dir: string) => Promise<Record<string, { text: string; at: number }>>
+
+const realNotes: Notes = async (dir) => {
+  const out: Record<string, { text: string; at: number }> = {}
+  let names: string[] = []
+  try {
+    names = (await readdir(dir)).filter((n) => /^\d{4}-\d{2}-\d{2}-.+\.md$/.test(n)).sort()
+  } catch {
+    return out
+  }
+  for (const n of names) {
+    const file = join(dir, n)
+    const text = await readFile(file, 'utf8').catch(() => '')
+    const at = (await stat(file).catch(() => ({ mtimeMs: 0 }))).mtimeMs
+    // Sorted by date, so a later note of the same worktree replaces an earlier one.
+    out[n.slice(11, -3)] = { text: text.split(/^---\s*$/m)[0].trim(), at }
+  }
+  return out
+}
+
+async function lastOf(orca: OrcaWorkerApi): Promise<Snapshot> {
+  const v = (await orca.storage.get(LAST)) as Snapshot | null
+  return v && Array.isArray(v.rows) ? v : EMPTY
+}
+
+/** Adds one line to a file; the CEO inbox is a JSON-lines file. */
+export type Append = (file: string, line: string) => Promise<void>
+const realAppend: Append = (file, line) => appendFile(file, line)
+
+/** The board's own inbox line shape (board-notify.sh); `orca/` says where it came from. */
+export function inboxLine(
+  at: Date,
+  e: { task: string; event: 'done' | 'feedback'; title: string; msg: string },
+): string {
+  return `${JSON.stringify({
+    at: at.toISOString().replace(/\.\d+Z$/, 'Z'),
+    id: e.task,
+    kind: e.event,
+    event: e.event,
+    title: e.title,
+    msg: e.msg,
+    pr: '',
+    note: '',
+    from: 'orca/human-in-the-loop',
+  })}\n`
+}
+
+export function activateWith(
+  orca: OrcaWorkerApi,
+  localRun: Run,
+  append: Append = realAppend,
+  now: () => Date = () => new Date(),
+  poll = false,
+  notes: Notes = realNotes,
+): void {
+  let reading: Promise<Snapshot> | null = null
+
+  /** Single-quotes one word for the remote shell. */
+  const q = (x: string) => `'${x.replace(/'/g, `'\\''`)}'`
+  // With an ssh host set (the MacBook: the board, GitHub login and checkout live on the mini) every
+  // command runs there over ssh; without one it runs here.
+  const run: Run = async (file, args, cwd, timeoutMs) => {
+    const { ssh } = await settingsOf(orca)
+    if (!ssh) return localRun(file, args, cwd, timeoutMs)
+    const cmd = `cd ${q(cwd)} && ${[file, ...args].map(q).join(' ')}`
+    return localRun(
+      '/usr/bin/ssh',
+      [
+        '-o',
+        'BatchMode=yes',
+        '-o',
+        'ConnectTimeout=10',
+        '-o',
+        'StrictHostKeyChecking=accept-new',
+        ssh,
+        cmd,
+      ],
+      '/',
+      timeoutMs,
+    )
+  }
+  const appendOn: Append = async (file, line) => {
+    const { ssh } = await settingsOf(orca)
+    if (!ssh) return append(file, line)
+    await run('/bin/sh', ['-c', 'printf %s "$1" >> "$2"', '_', line, file], '/', 15_000)
+  }
+
+  const cli = async (args: string[], timeoutMs: number) => {
+    const s = await settingsOf(orca)
+    const out = JSON.parse(await run(s.orca, [...args, '--json'], s.repo, timeoutMs))
+    if (out?.ok === false) throw new Error(String(out.error?.message ?? 'orca refused'))
+    return out?.result ?? {}
+  }
+
+  // Orca's tasks that ask for him. A failure here says so but keeps the other rows.
+  const orcaOf = async (prs: Row[]): Promise<{ rows: Row[]; error: string }> => {
+    try {
+      const s = await settingsOf(orca)
+      const [wt, repos, memo] = await Promise.all([
+        cli(['worktree', 'list'], 30_000),
+        cli(['repo', 'list'], 30_000),
+        notes(s.notes),
+      ])
+      return { rows: orcaRows(wt.worktrees, repos.repos, memo, prs), error: '' }
+    } catch (e) {
+      return { rows: [], error: `Orca tasks: ${e instanceof Error ? e.message : String(e)}` }
+    }
+  }
+
+  const kit = async (args: string[], timeoutMs: number) => {
+    const { repo, node } = await settingsOf(orca)
+    return run(
+      node,
+      [join(repo, 'vendor/agent-kit/bin/agent-kit.mjs'), 'review', ...args],
+      repo,
+      timeoutMs,
+    )
+  }
+
+  /** Open You: tasks and agent asks from the board's CLI, each with its description from task.json. */
+  const boardTasks = async (): Promise<BoardTask[]> => {
+    const { board } = await settingsOf(orca)
+    const list = JSON.parse(
+      await run(`${board}/bin/herdr-projects`, ['list', '--json'], board, 30_000),
+    )
+    const open = (Array.isArray(list) ? (list as BoardTask[]) : []).filter(
+      (t) =>
+        t.state !== 'done' &&
+        t.stage !== 'done' &&
+        (/^you:/i.test(t.title ?? '') || (t.state === 'blocked' && t.stage === 'asks')),
+    )
+    return Promise.all(
+      open.map(async (t) => {
+        try {
+          const [repo, n] = t.id.split('/')
+          const file = JSON.parse(
+            await run('/bin/cat', [`${board}/tasks/${repo}/${n}/task.json`], board, 5_000),
+          )
+          return { ...t, description: String(file.description ?? ''), at: file.at }
+        } catch {
+          return t
+        }
+      }),
+    )
+  }
+
+  /** The status bar item: how many things wait for him, so he sees it without opening the panel. */
+  const showCount = (snap: Snapshot) => {
+    if (!snap.at) return
+    const n = snap.rows.length
+    const act = snap.rows.filter((r) => r.group !== 'do').length
+    void Promise.resolve(
+      orca.statusBar?.update({
+        id: 'waiting',
+        text: n ? `${n} waiting for you` : 'Nothing waits',
+        tone: act ? 'danger' : n ? 'warning' : 'success',
+        tooltip: n
+          ? `${act} to decide or approve, ${n - act} to do. Press to open the right sidebar.`
+          : 'No spec, result, PR, ask or task waits for you.',
+      }),
+    ).catch(() => {})
+  }
+
+  /** His 'last looked' mark and what closed since: the Results lane, plus the arrival hours. */
+  const lookedOf = async (log: LogEntry[]): Promise<Pick<Snapshot, 'looked' | 'results' | 'hours' | 'heat'>> => {
+    // First run: the mark starts now, so the lane is not filled with history.
+    let looked = (await orca.storage.get(LOOKED)) as number | null
+    if (typeof looked !== 'number') {
+      looked = Date.now()
+      await orca.storage.set(LOOKED, looked as never)
+    }
+    return { looked, results: results(log, looked).slice(0, 50), hours: arrivalHours(log), heat: heat(log, Date.now()) }
+  }
+
+  /** Each product's stage, from the loop; read at most hourly, the last good answer when it fails. */
+  const stagesRead = async (partial: string[]): Promise<ProductStage[]> => {
+    await loadCompany()
+    if (!COMPANY.stages.command.length) return []
+    const cached = (await orca.storage.get(STAGES)) as { at: number; stages: ProductStage[] } | null
+    if (cached && Date.now() - cached.at < COMPANY.stages.maxAgeMs) return cached.stages
+    try {
+      const { repo, node } = await settingsOf(orca)
+      const [script, ...rest] = COMPANY.stages.command
+      const stages = stagesOf(JSON.parse(await run(node, [join(repo, script), ...rest], repo, 60_000)))
+      await orca.storage.set(STAGES, { at: Date.now(), stages } as never)
+      return stages
+    } catch (e) {
+      partial.push(`stages: ${e instanceof Error ? e.message : String(e)}`)
+      return cached?.stages ?? []
+    }
+  }
+
+  const read = (): Promise<Snapshot> => {
+    // One read at a time: a second panel or a refresh press joins the running one.
+    reading ??= (async () => {
+      let snap: Snapshot
+      try {
+        const data = JSON.parse(await kit(['list', '--json'], 90_000))
+        const reviewRows = toRows(data)
+        const own = await orcaOf(reviewRows.filter((r) => r.kind === 'pr'))
+        const partial = [...(own.error ? [own.error] : []), ...partialOf(data)]
+        // The board's own asks: a failure here is a partial read, not a failed one.
+        let board: Snapshot['rows'] = []
+        try {
+          board = boardRows(
+            await boardTasks(),
+            new Set(reviewRows.map((r) => r.task).filter(Boolean)),
+          )
+        } catch (e) {
+          partial.push(`work board: ${e instanceof Error ? e.message : String(e)}`)
+        }
+        const stages = await stagesRead(partial)
+        const rows = withStages(order([...own.rows, ...reviewRows, ...board]), stages)
+        // A source that failed or answered in part may hide rows: nothing closes then.
+        const complete = !partial.some((p) => !p.startsWith('stages:'))
+        const log = updateLog(((await orca.storage.get(LOG)) as LogEntry[] | null) ?? [], rows, Date.now(), complete)
+        await orca.storage.set(LOG, log as never)
+        snap = { rows, at: Date.now(), error: '', partial, stages, ...(await lookedOf(log)) }
+      } catch (e) {
+        const last = await lastOf(orca)
+        snap = { ...last, error: e instanceof Error ? e.message : String(e) }
+      }
+      await orca.storage.set(LAST, snap as never)
+      orca.panels.post('review.changed', snap)
+      showCount(snap)
+      return snap
+    })().finally(() => {
+      reading = null
+    })
+    return reading
+  }
+
+  // An approve can wait minutes for the board (agent-kit polls up to 4), longer than a panel
+  // request may take: answer at once, post the outcome when it ends.
+  const act = (id: string, args: string[], started: string): ActionResult => {
+    void (id.startsWith(ORCA_ID) ? toOrca(id, args) : kit(args, 6 * 60_000))
+      .then(
+        (out) => ({ id, ok: true, message: out.trim().split('\n').pop() || 'Done.' }),
+        (e) => ({ id, ok: false, message: e instanceof Error ? e.message : String(e) }),
+      )
+      .then((done) => {
+        orca.panels.post('review.done', done)
+        return read()
+      })
+    return { ok: true, message: started }
+  }
+
+  // An Orca task: a fresh agent in its worktree gets the decision (the one that asked has ended its turn).
+  async function toOrca(id: string, args: string[]): Promise<string> {
+    const row = (await lastOf(orca)).rows.find((r) => r.id === id)
+    if (!row) throw new Error('It left the list: Refresh.')
+    const path = id.slice(ORCA_ID.length)
+    const what = args[0] === 'back' ? 'back' : 'approve'
+    const prompt = orcaPrompt(row, what, args[2] ?? '')
+    await cli(
+      ['agent', 'launch', '--worktree', `path:${path}`, '--agent', 'claude', '--prompt', prompt],
+      60_000,
+    )
+    // In progress again, so the row leaves the list until the agent hands it back.
+    await cli(
+      [
+        'worktree',
+        'set',
+        '--worktree',
+        `path:${path}`,
+        '--workspace-status',
+        'in-progress',
+        '--read',
+      ],
+      30_000,
+    )
+    return what === 'back'
+      ? `${row.ref}: sent back to its agent.`
+      : `${row.ref}: approved, its agent goes on.`
+  }
+
+  const TASK = /^[a-z0-9-]+\/\d+$/i
+  /** The board's CLI: report (his own You: task is done) and tell (a message to the task's agent). */
+  const board = async (args: string[]) => {
+    const { board: dir } = await settingsOf(orca)
+    return run(`${dir}/bin/herdr-projects`, args, dir, 30_000)
+  }
+  const inbox = async (e: Parameters<typeof inboxLine>[1]) => {
+    const { board: dir } = await settingsOf(orca)
+    await appendOn(`${dir}/ceo-inbox.jsonl`, inboxLine(now(), e))
+  }
+  const finish = async (work: () => Promise<string>, ok: string): Promise<ActionResult> => {
+    try {
+      await work()
+      void read()
+      return { ok: true, message: ok }
+    } catch (e) {
+      return { ok: false, message: e instanceof Error ? e.message : String(e) }
+    }
+  }
+
+  orca.panels.handle('task.done', async ({ task, kind, title, text }) => {
+    if (!TASK.test(task)) return { ok: false, message: 'Not a board task id.' }
+    const words = (text ?? '').trim()
+    if (kind === 'you')
+      return finish(async () => {
+        await board([
+          'report',
+          task,
+          '--state',
+          'done',
+          '--msg',
+          `${COMPANY.owner} did it (Orca)${words ? `: ${words}` : ''}`,
+        ])
+        // The CEO reads this line at its next run (it is not woken).
+        await inbox({
+          task,
+          event: 'done',
+          title,
+          msg: `${COMPANY.owner} marked it done in Orca${words ? `: ${words}` : ''}`,
+        })
+        return ''
+      }, 'Marked done; the CEO is told.')
+    return finish(
+      () => board(['tell', task, `${COMPANY.owner}: ${words || 'done, carry on.'}`]),
+      'Told the agent: done, carry on.',
+    )
+  })
+  orca.panels.handle('task.feedback', async ({ task, kind, title, text }) => {
+    const words = text.trim()
+    if (!TASK.test(task)) return { ok: false, message: 'Not a board task id.' }
+    if (!words) return { ok: false, message: 'Write the feedback first.' }
+    if (kind === 'you')
+      return finish(
+        () => inbox({ task, event: 'feedback', title, msg: `${COMPANY.owner} on "${title}": ${words}` }),
+        'Sent to the CEO inbox.',
+      )
+    return finish(() => board(['tell', task, `${COMPANY.owner}: ${words}`]), "Sent to the task's agent.")
+  })
+
+  orca.panels.handle('review.list', async ({ fresh }) => {
+    // Cached rows answer at once; the read (GitHub, the board) runs behind them and arrives as
+    // `review.changed`. Only a pressed Refresh waits for its answer.
+    const last = await lastOf(orca)
+    if (fresh) return read()
+    if (!last.at || Date.now() - last.at > REFRESH_MS) void read()
+    return last
+  })
+
+  if (poll) {
+    void lastOf(orca).then(showCount)
+    void read()
+    const timer = setInterval(() => void read(), REFRESH_MS)
+    ;(timer as { unref?: () => void }).unref?.()
+  }
+  orca.panels.handle('looked.mark', async () => {
+    const looked = now().getTime()
+    await orca.storage.set(LOOKED, looked as never)
+    const last = await lastOf(orca)
+    const log = ((await orca.storage.get(LOG)) as LogEntry[] | null) ?? []
+    // Saved too: a plain review.list answers from LAST, which must not bring the old results back.
+    const next = { ...last, ...(await lookedOf(log)) }
+    await orca.storage.set(LAST, next as never)
+    orca.panels.post('review.changed', next)
+    return { looked }
+  })
+  orca.panels.handle('review.approve', async ({ id }) => {
+    // agent-kit refuses a result whose PR still waits on GitHub; say so at once, with the order to follow.
+    // This plugin never approves on GitHub itself: that is Christoph's own review, as him (agent-kit pr-review.mjs).
+    const gated = (await lastOf(orca)).rows.find((r) => r.id === id)?.github
+    if (gated)
+      return {
+        ok: false,
+        message: `Approve ${gated.key} on GitHub first, then Refresh and approve here.`,
+      }
+    return act(id, ['approve', id], 'Approving…')
+  })
+  orca.panels.handle('review.back', async ({ id, text }) => {
+    const words = text.trim()
+    if (!words) return { ok: false, message: 'Write what should change first.' }
+    return act(id, ['back', id, words], 'Sending back…')
+  })
+}
+
+export default function activate(orca: OrcaWorkerApi): void {
+  activateWith(orca, realRun, undefined, undefined, true)
+}

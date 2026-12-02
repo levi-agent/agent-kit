@@ -1,0 +1,55 @@
+{
+  "manifestVersion": 2,
+  "id": "hindsight-graph",
+  "name": "Hindsight graph",
+  "version": "0.2.0",
+  "description": "The brain (Hindsight): entities and the links between them, per bank. Read-only, through the brain gateway's read tools; the gateway, banks and Keychain item come from the HQ config that agent-kit orca install writes.",
+  "engines": {
+    "orca": ">=1.4.246"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "hindsight-graph",
+        "title": "Brain graph",
+        "icon": "database",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "settings": [
+      {
+        "key": "gatewayUrl",
+        "title": "Brain gateway",
+        "description": "The brain gateway URL. Empty: the HQ config (~/.orca-hq/config.json), else http://127.0.0.1:8890.",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "banks",
+        "title": "Banks",
+        "description": "Comma-separated bank names to read. Empty: the HQ config.",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "securityPath",
+        "title": "security binary",
+        "description": "The macOS security binary that reads the gateway key from the Keychain. Empty: /usr/bin/security.",
+        "type": "string",
+        "default": ""
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    }
+  ]
+}

@@ -1,0 +1,110 @@
+# Orca HQ kit
+
+[Orca](https://github.com/stablyai/orca) is the agent HQ on a company's Mac mini: each task is an Orca
+worktree with an agent in it, watched and steered from the Orca app on a laptop and the phone. The kit
+holds everything about the HQ that is not company-specific, so Maelstrom and Leverage (and the next
+company) set up their own HQ from the same code, each with its own config, theme and plugins.
+
+| In the kit | What |
+|---|---|
+| `orca/plugins/human-in-the-loop` | the sidebar panel: everything that waits for the owner (decide, approve, do), with the stage each ask unblocks and a log of waits |
+| `orca/plugins/agentsgym` (id `agentsgym-numbers`) | the company's agentsgym numbers: visitors, sign-ups, revenue, Distribution Score |
+| `orca/plugins/hindsight-graph` | the brain's entities and links per Hindsight bank, read-only |
+| `orca/theme` + `src/lib/orca-theme.mjs` | the theme as a template: the kit maps colours to Orca's tokens, the repo gives brand colours |
+| `orca-catalog.json` | the catalog Orca clients subscribe to: `biering/agent-kit`. It starts empty: until the first `orca release` (below) the catalog install finds nothing and there are no automatic updates; use `install --folder` meanwhile |
+| `orca/orca.yaml.tmpl`, `orca/automation-epilogue.md.tmpl` | the repo's `orca.yaml` and the run rules every Orca prompt ends with |
+| `agent-kit orca …` | install, update, init, theme, config, release |
+
+## Config: nothing company-specific lives in the kit
+
+Each repo's `agent-kit.config.json` gets an `orca` block (all keys optional; the full list is in
+`src/lib/orca-hq.mjs`):
+
+```json
+"orca": {
+  "company": "Acme",
+  "plugins": ["human-in-the-loop", "agentsgym-numbers", "hindsight-graph"],
+  "board": "/Users/me/.herdr-projects/data",
+  "refPrefix": { "acme": "AC" },
+  "stages": { "command": ["scripts/loop.mjs", "stages", "--json", "--no-scan"] },
+  "agentsgym": { "host": "https://t.example.com", "title": "Acme" },
+  "hindsight": { "gateway": "http://127.0.0.1:8890", "banks": ["acme"], "keychainService": "acme brain" },
+  "theme": { "name": "Acme", "dark": { "accent": "#ff7a45" }, "light": { "accent": "#9a3412" } },
+  "setup": "sh scripts/workspace-setup.sh",
+  "check": "pnpm gates"
+}
+```
+
+`agent-kit orca install` turns it into the machine's HQ config, `~/.orca-hq/config.json`. The plugins read
+their company from that file at run time (plugin settings in Orca still win), which is why one plugin build,
+shipped through one catalog, serves every company. One HQ per Mac: the file names the repo checkout on that
+Mac.
+
+## Setting up an HQ (a new Mac mini, or Leverage's)
+
+1. Vendor the kit into the repo (`agent-kit sync <repo>`), write the `orca` block, commit.
+2. `node vendor/agent-kit/bin/agent-kit.mjs orca init` writes `orca.yaml` and the run rules into the repo
+   (it keeps files that exist; `--force` rewrites). Commit them.
+3. `node vendor/agent-kit/bin/agent-kit.mjs orca install` on the Mac, by hand (Orca refuses agents the
+   install of code plugins). It writes the HQ config, adds the catalog, installs each plugin (Orca asks
+   for approval; the command passes the fingerprint Orca printed for exactly that plugin and files) and
+   builds and installs the repo's theme. Git needs credentials for the private kit repository on that Mac:
+   `gh auth setup-git`.
+4. In Orca, Settings, Appearance: pick the theme, icon theme and fonts (the CLI cannot).
+   `theme --check` prints the contrast result (a palette the derived terminal colours fail can set its own `orca.theme.terminal.dark|light` keys, as Maelstrom does); the kit holds each text pair to WCAG 4.5:1 (3:1 for comments).
+
+`orca install --folder` installs from the kit's folders instead of the catalog (before the first release,
+or offline); it gets no automatic updates.
+
+## Updates reach every Mac on their own
+
+Orca checks a subscribed catalog at startup and every 6 hours. A plugin change reaches every Mac like this:
+
+1. Change a plugin in the kit, raise `version` in its `orca-plugin.json`, merge.
+2. On the kit's own checkout, on `main`, on a Mac with Orca: `node bin/agent-kit.mjs orca release` adds a release per new
+   version (the commit and content hash come from `orca plugin release-entry`) and validates the file;
+   commit `orca-catalog.json` in its own PR. A release pins a commit that is already on `origin/main`, so
+   it runs after the merge. `orca release --check` fails while a version has no release.
+3. Every subscribed Orca updates within about 6 hours; `agent-kit orca update` (or `orca plugin update`)
+   does it now. A theme is per company and built locally, so `orca update` rebuilds it from the repo's
+   tokens and the kit's mapping.
+
+**Why the catalog is agent-kit and not the product repo.** Orca clones a plugin's repository shallowly
+(`git clone --depth 1`) into a temp folder and aborts when the folder passes its download limit (the largest
+plugin size plus 16 MB). A product repo of several GB (Maelstrom is about 3 GB) fails with "plugin repository
+exceeds the download size limit". agent-kit is about 3 MB, so the catalog and the plugin sources live here.
+If the kit ever grows near that limit, publish `orca-catalog.json` and `orca/plugins` to a small repository
+and point `REPO_URL` in `src/lib/orca-catalog.mjs` at it.
+
+## The MacBook
+
+Add nothing by hand except what Orca needs from you: on the MacBook, with the repo and its vendored kit
+checked out, run `agent-kit orca install`. For the HITL panel to read the mini's board, set `orca.ssh`
+(for example `user@mini` over Tailscale) in the MacBook's config, or the plugin's "Run on another Mac over
+ssh" setting; the paths are then the mini's paths.
+
+## herdr to Orca
+
+Native: Orca does it. Plugin: the kit builds it. Gap: nothing does it yet; the column says what stands in.
+
+| herdr function | Orca | How |
+|---|---|---|
+| Task board and states | Native | the worktree sidebar; status `todo / in-progress / in-review / completed` (`orca worktree set --workspace-status`), comment line, unread dot |
+| One agent per task in its own worktree | Native | `orca worktree create --repo name:<repo> --name <slug> --agent claude --prompt …` |
+| Workspace setup and include | Native | `orca.yaml` (`agent-kit orca init`) and `.worktreeinclude` |
+| Check command | Gap | no yaml key: step 3 of the run rules (`orca.check`) |
+| Closing notes | Kit | run rules step 8: `~/.orca-hq/notes/` and a line in the CEO inbox; the panel shows the note as the memo |
+| Merge gate | Native via GitHub | branch protection decides; the panel asks for the owner's GitHub approval first |
+| Model per task | Native | `--model`, `--effort` on create |
+| Waiting-for-you list | Plugin | Human in the loop: board rows (the review list) and Orca rows (worktrees marked by run rules step 7) |
+| Approve, send back an Orca task | Plugin | the panel starts a fresh agent in that worktree with the owner's words (`orca agent launch`) |
+| Company numbers | Plugin | agentsgym numbers: a native panel, since a protected dashboard cannot be framed |
+| Brain graph | Plugin | Hindsight graph, read through the brain gateway |
+| Watchdog: needs you, error, rate limited, cap reached | Company | each repo's own watcher (Maelstrom: the mini-keeper's `orca-watch`); `orca.watch` names it in the run rules |
+
+## Development
+
+Each plugin has tests that run only through Orca's runner (`orca plugin test <folder>`; `check` renders
+each panel scenario, `validate` reads the manifest). `scripts/gates.sh` runs all three for every plugin when
+the Orca CLI is on the machine; CI has none. `npm test` covers the rest: the catalog, the theme, the HQ
+config, the templates and the install flow against a fake Orca.
