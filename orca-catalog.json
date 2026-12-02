@@ -2,5 +2,113 @@
   "catalogVersion": 2,
   "name": "agent-kit Orca plugins",
   "owner": "biering",
-  "plugins": []
+  "plugins": [
+    {
+      "id": "biering.agentsgym-numbers",
+      "source": {
+        "kind": "git",
+        "url": "https://github.com/biering/agent-kit.git",
+        "ref": "main",
+        "path": "orca/plugins/agentsgym"
+      },
+      "description": "The company's numbers from agentsgym: visitors, sign-ups, revenue, Google clicks, the Distribution Score and every site. Read-only. A native panel, because a protected dashboard cannot be framed.",
+      "categories": [
+        "agent-kit"
+      ],
+      "releases": [
+        {
+          "version": "0.3.0",
+          "commit": "ee3e99b6ed9f2a973341ffbd1c13301f64a66fc5",
+          "contentHash": "3705aab992b2e2ae3e73f88e7b55b403da13cbf5841578f01d677aa2d04e82a5",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.246",
+          "name": "agentsgym numbers",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "agentsgym"
+            }
+          ],
+          "capabilities": [
+            "storage:own",
+            "settings:own"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "biering.hindsight-graph",
+      "source": {
+        "kind": "git",
+        "url": "https://github.com/biering/agent-kit.git",
+        "ref": "main",
+        "path": "orca/plugins/hindsight-graph"
+      },
+      "description": "The brain (Hindsight): entities and the links between them, per bank. Read-only, through the brain gateway's read tools; the gateway, banks and Keychain item come from the HQ config that agent-kit orca install writes.",
+      "categories": [
+        "agent-kit"
+      ],
+      "releases": [
+        {
+          "version": "0.2.0",
+          "commit": "ee3e99b6ed9f2a973341ffbd1c13301f64a66fc5",
+          "contentHash": "b0586c03cbca5881d329398fe8d309a6c9ad6c9bba917d2077b50b4f5995f8a9",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.246",
+          "name": "Hindsight graph",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "Brain graph"
+            }
+          ],
+          "capabilities": [
+            "storage:own",
+            "settings:own"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "biering.human-in-the-loop",
+      "source": {
+        "kind": "git",
+        "url": "https://github.com/biering/agent-kit.git",
+        "ref": "main",
+        "path": "orca/plugins/human-in-the-loop"
+      },
+      "description": "Everything that waits for the owner, in three groups: decide (specs, designs, plans, questions), approve (results, PRs, permissions) and do (accounts, logins, keys: the board's You: tasks), from the board, Orca's own worktrees and GitHub, with the product stage each ask unblocks. Company values come from the HQ config that agent-kit orca install writes.",
+      "categories": [
+        "agent-kit"
+      ],
+      "releases": [
+        {
+          "version": "0.7.0",
+          "commit": "ee3e99b6ed9f2a973341ffbd1c13301f64a66fc5",
+          "contentHash": "e8b202b047ecba1c5cc660c1053a7690fac2b27986dfebb055a7936b9912481e",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.248",
+          "name": "Human in the loop",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "Human in the loop"
+            },
+            {
+              "kind": "commands",
+              "name": "Waiting for you"
+            },
+            {
+              "kind": "statusBarItems",
+              "name": "Waiting for you"
+            }
+          ],
+          "capabilities": [
+            "storage:own",
+            "settings:own"
+          ]
+        }
+      ]
+    }
+  ]
 }
