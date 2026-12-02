@@ -44,6 +44,7 @@ import {
   startAgent,
   startClaude,
 } from './lib/herdr.mjs'
+import { orcaCeoActive } from './lib/orca-ceo-active.mjs'
 import { envReader } from './lib/repo-env.mjs'
 
 const PLUGIN_ID = config.herdr.plugin
@@ -82,6 +83,11 @@ You are a worker for the CEO agent (${config.ceo.manual}, Delegation), in your o
 - Your last message is the PR URL, or one line on why there is none.`
 
 function ceo() {
+  if (orcaCeoActive()) {
+    // The CEO lives in Orca: never build a second one here.
+    const r = spawnSync('node', [join(kitRoot, 'bin/agent-kit.mjs'), 'orca', 'ceo', 'up'], { stdio: 'inherit' })
+    return console.log(r.status === 0 ? 'The CEO lives in Orca; focused it there.' : 'The CEO lives in Orca and could not be focused.')
+  }
   if (!available()) {
     console.log('No herdr server: starting the CEO in this terminal.')
     const r = spawnSync('claude', CEO_ARGS, { stdio: 'inherit' })

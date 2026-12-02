@@ -56,6 +56,33 @@ Mac.
 `orca install --folder` installs from the kit's folders instead of the catalog (before the first release,
 or offline); it gets no automatic updates.
 
+## A pinned CEO worktree
+
+Any company can name its CEO's checkout in the `orca.ceo` block and have Orca show it, name it, check
+that it is pinned and give it a daily fresh start (`src/lib/orca-ceo.mjs`):
+
+```json
+"orca": { "ceo": {
+  "worktree": "../acme-ceo", "displayName": "Lucy", "pinned": true,
+  "externalWorktreeVisibility": "show", "terminalTitle": "CEO",
+  "reset": { "at": "04:30", "until": "06:30", "every": 15,
+             "kickoff": "New day: read ops/CEO.md, run pnpm ceo, then act on ceo-inbox.jsonl" }
+} }
+```
+
+| Command | What |
+|---|---|
+| `agent-kit orca install` | with the block: `orca repo set --external-worktree-visibility`, `orca worktree set --display-name`, a read-only pin check (prints the one click when it is missing; the pin is never written, Orca's CLI has no command for it) and the reset job |
+| `agent-kit orca ceo up` | creates or finds the terminal whose pane title is `terminalTitle` in that worktree, starts the CEO in it (resumes the last Claude session of the folder when one exists) and focuses it; idempotent |
+| `agent-kit orca ceo send --text <line>` | types one line while the CEO is idle (`orca terminal wait --for tui-idle`); exit 0 sent, 3 busy, 4 no CEO terminal |
+| `agent-kit orca ceo reset` | the daily fresh start: inside `at` to `until` and only when the CEO is idle it sends `/clear`, waits for idle and sends the kickoff line; busy means the next tick (`every` minutes) tries again; a day it never got through is logged once and put in the inbox (`orca.ceo.inbox`, default `<orca.board>/ceo-inbox.jsonl`) |
+| `agent-kit orca ceo status` / `apply` | what Orca shows now / the install step alone |
+| `agent-kit orca ceo jobs install\|remove [up\|reset\|all]` | the launchd jobs: `reset` (every `every` minutes, keeps to the window itself) is installed by `orca install`; `up` (login and every 10 minutes) only when the CEO lives in Orca, so the company's cutover installs it |
+
+State and the log of every reset: `~/.orca-hq/ceo/` (`state.json`, `log.jsonl`). Without a terminal
+titled `terminalTitle` the reset does nothing and logs `reset-none`: a CEO that still lives somewhere
+else is not a skipped day.
+
 ## Updates reach every Mac on their own
 
 Orca checks a subscribed catalog at startup and every 6 hours. A plugin change reaches every Mac like this:

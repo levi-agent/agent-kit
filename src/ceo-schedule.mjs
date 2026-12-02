@@ -32,6 +32,7 @@ import { config } from './config.mjs'
 import { AGENT, CEO_ARGS, main, prepareTree, scheduledPrompt, tree } from './lib/ceo.mjs'
 import { checkPlist, chooseNode, pathFor, plistText } from './lib/ceo-launchd.mjs'
 import * as herdr from './lib/herdr.mjs'
+import { orcaCeoActive } from './lib/orca-ceo-active.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const LABEL = config.ceo.launchd
@@ -123,6 +124,22 @@ function run() {
     log.write(`${text}\nexit ${code}\n`)
     log.end()
     process.exitCode = code
+  }
+
+  // The CEO lives in Orca (a cutover marked it): the day's prompt goes to its terminal, never to a second
+  // CEO built in the same worktree. Only while the terminal is idle; a busy CEO keeps its session.
+  if (orcaCeoActive()) {
+    const kit = join(root, 'bin/agent-kit.mjs')
+    const text = scheduledPrompt({ now })
+    const send = () => spawnSync('node', [kit, 'orca', 'ceo', 'send', '--text', text], { encoding: 'utf8' })
+    let r = send()
+    if (r.status === 4) {
+      spawnSync('node', [kit, 'orca', 'ceo', 'up', '--no-focus'], { encoding: 'utf8' })
+      spawnSync('sleep', ['45'])
+      r = send()
+    }
+    if (r.status === 3) herdr.notify('CEO: daily run skipped', 'The Orca CEO is busy; it keeps its current session.')
+    return done(`orca: ${(r.stdout ?? '').trim()} (exit ${r.status})`, r.status === 0 || r.status === 3 ? 0 : 1)
   }
 
   let prepared = false

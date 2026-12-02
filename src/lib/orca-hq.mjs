@@ -16,7 +16,8 @@
  *     "setup": "sh scripts/workspace-setup.sh",          // orca.yaml scripts.setup
  *     "check": "pnpm gates", "epilogue": "ops/orca/automation-epilogue.md",
  *     "prStep": "Open it with the `pr` skill.", "mergeGate": "`docs/merge-gate.md`",
- *     "branchRule": "...", "watch": "scripts/orca-watch.sh"
+ *     "branchRule": "...", "watch": "scripts/orca-watch.sh",
+ *     "ceo": { "worktree": "../acme-ceo", "displayName": "Lucy", "pinned": true }   // src/lib/orca-ceo.mjs
  *   }
  */
 
@@ -54,6 +55,7 @@ export function orcaOf(config, raw = {}) {
     mergeGate: raw.mergeGate ?? "the repo's merge gate",
     branchRule: raw.branchRule ?? '`git branch -m <feat|fix|docs|chore>/<scope>-<slug>` (Conventional Commits).',
     watch: raw.watch ?? null,
+    ceo: raw.ceo ?? null, // the CEO's pinned worktree and terminal: src/lib/orca-ceo.mjs
   }
 }
 
