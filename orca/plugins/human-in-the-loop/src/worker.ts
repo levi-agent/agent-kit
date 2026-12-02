@@ -143,7 +143,8 @@ export function activateWith(
   const run: Run = async (file, args, cwd, timeoutMs) => {
     const { ssh } = await settingsOf(orca)
     if (!ssh) return localRun(file, args, cwd, timeoutMs)
-    const cmd = `cd ${q(cwd)} && ${[file, ...args].map(q).join(' ')}`
+    // A non-login ssh shell has no Homebrew on PATH: agent-kit needs gh and node there too.
+    const cmd = `PATH=${q(PATH)}:"$PATH"; export PATH; cd ${q(cwd)} && ${[file, ...args].map(q).join(' ')}`
     return localRun(
       '/usr/bin/ssh',
       [

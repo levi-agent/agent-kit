@@ -337,10 +337,11 @@ test('with an ssh host every command runs there, quoted, and the inbox line is a
     text: "it's done",
   })
   assert.ok(calls.length >= 2 && calls.every((c) => c.f === '/usr/bin/ssh'))
+  assert.ok(calls.every((c) => c.a[c.a.length - 1].startsWith("PATH='/opt/homebrew/bin:")), 'Homebrew is on the remote PATH')
   const report = calls.find((c) => c.a[c.a.length - 1].includes('report'))
   assert.match(
     report?.a.at(-1) ?? '',
-    /^cd '\/b' && '\/b\/bin\/herdr-projects' 'report' 'maelstrom\/5'/,
+    /cd '\/b' && '\/b\/bin\/herdr-projects' 'report' 'maelstrom\/5'/,
   )
   assert.match(report?.a.at(-1) ?? '', /it'\\''s done/)
   assert.deepEqual(report?.a.slice(0, 7), [
