@@ -36,6 +36,29 @@ The kit's `scripts/gates.sh` runs test, check and validate for every plugin when
 - The build needs three things the sources lack today: the stage an ask unblocks, a log of when an ask
   opened and was answered (the hour grid), and a "last looked" mark for the Results lane.
 
+- 2026-12-03, KIT-31, waits for Christoph's pick of a variant: [Orca Human in the loop: handoff list](https://claude.ai/artifact/3mkxYZqEk8LfHsZ1rinZrr)
+  (private Design canvas). A Linear-style list built on whose turn it is: Your turn (do, decide, approve),
+  Agents working, Agents stuck (with what the CEO does about each), Handed back today. Every row has a
+  handoff marker (who holds it, an arrow when it just changed hands); the views are tabs (Your turn, Agents,
+  Results, All). Three list variants (A dense one-line rows, B two-line inbox, C next up and queue) and one
+  detail view (the ask, numbered steps with links, Done / Answer / Open, Approve only where something can be
+  approved, the handoff history), sidebar (360 px) and full tab, dark and light. It replaces the look of the
+  MB-700 design and keeps its data model (the stage an ask unblocks, the wait log, last looked).
+- Its build needs, beyond today's sources: who holds a task and when it changed hands (the handoff history),
+  and the agents' own rows (working, stuck) with the CEO's plan per stuck task.
+- The canvas is free HTML; a components panel cannot draw it as it stands. Three gaps to settle before the
+  build (the canvas's last board, "For the build: the icons Orca can draw", maps each icon):
+  - Icons: of the 25 Lucide icons in the design, 8 are in Orca's `IconName` list (56 names), 3 have a near
+    match (`error`, `pause`, `remove`) and 14 are missing: hand (Do), circle-help (Decide), git-pull-request
+    (Approve), arrow-right (the handoff arrow), user-round, timer, hourglass, git-merge, inbox,
+    loader-circle, message-square, undo-2, arrow-left, corner-down-left. An icon fits only on a Button, an
+    IconButton, a ListItem, a tree item, a Tab, a Callout and an EmptyState: not in a Badge, not in a
+    Collapsible header, not free-standing. So a row gets one icon (its kind) and the handoff marker
+    becomes letters with "→".
+  - Keys (j/k, d, a, o): components panels get no key events today.
+  - Rows: a ListItem with `onPress` cannot hold other controls, so variant B's button per row and links in
+    a row need rows built from Row and Box, which take no icon.
+
 MB-681 adds the board's `You:` tasks and agent asks (`herdr-projects list --json`) as the Do group, Done
 and feedback buttons, the status bar count, cached rows first, and `sshHost` (run the commands on the mini
 from another Mac). Groups and ranking: the company repo's docs/orca.md, "Panels".
