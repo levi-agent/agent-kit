@@ -15,7 +15,6 @@ export interface Ui {
   tab: Tab | ''
   /** The panel is at least COMPANY.wide across. */
   wide: boolean
-  allRepos: boolean
   /** The row opened in the detail, '' for the list. */
   open: string
   /** The row the keys act on, '' for the first. */
@@ -32,7 +31,6 @@ export interface Ui {
 export const START: Ui = {
   tab: '',
   wide: false,
-  allRepos: false,
   open: '',
   cur: '',
   confirm: '',
@@ -58,8 +56,6 @@ export interface Model {
   handed: HandedRow[]
   /** Handed back after his last-looked mark. */
   unseen: number
-  /** His rows in repos the default view hides. */
-  hidden: number
   /** Which sections the view has, and which of them are shut to their header. */
   shows: Record<Section, boolean>
   shut: Record<Section, boolean>
@@ -257,7 +253,8 @@ const IN_TAB: Record<Tab, Section[]> = {
 export function modelOf(snap: Snapshot | null, ui: Ui): Model {
   const every = snap?.rows ?? []
   const repos = snap?.repos ?? []
-  const yours = inScope(every, ui.allRepos, repos)
+  // The worker sends the company's rows only; a row of another repo that still came is not shown.
+  const yours = inScope(every, false, repos)
   const agents = snap?.agents ?? []
   const working = agents.filter((a) => a.state === 'working')
   const stuck = agents.filter((a) => a.state === 'stuck')
@@ -292,7 +289,6 @@ export function modelOf(snap: Snapshot | null, ui: Ui): Model {
     stuck,
     handed,
     unseen: handed.filter((h) => h.at > (snap?.looked ?? 0)).length,
-    hidden: every.length - inScope(every, false, repos).length,
     shows,
     shut,
     order,

@@ -256,6 +256,8 @@ function yoursDetail(it: Row, ui: Ui, p: People, now: number): string {
     it.verdict ? `<span class="hh-fact">${icon('check')}Review ${esc(it.verdict)}${it.ci ? `. CI ${esc(it.ci)}` : ''}</span>` : '',
     !it.verdict && it.ci ? `<span class="hh-fact">${icon('check')}CI ${esc(it.ci)}</span>` : '',
     un ? `<span class="hh-fact u">${icon('arrow-right')}Unblocks: ${esc(un)}</span>` : '',
+    // How it was read, quietly: never the panel's warning (the review list cut its file list, for example).
+    it.note ? `<span class="hh-fact quiet">${icon('file-text')}${esc(it.note[0].toUpperCase() + it.note.slice(1))}</span>` : '',
   ].join('')
   // The ask: his task's own Ask line, else why it waits for him. The title already says the action.
   const ask = it.ask && it.ask !== it.action ? it.ask : it.why
@@ -352,6 +354,16 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'all', label: 'All' },
 ]
 
+/** The switcher: one company at a time, never mixed rows. Only with two companies or more. */
+function companies(snap: Snapshot | null): string {
+  const list = snap?.companies ?? []
+  if (list.length < 2) return ''
+  const sel = snap?.company || list[0].key
+  return `<nav class="hh-cos" aria-label="Company">${list
+    .map((c) => `<button class="hh-co${c.key === sel ? ' sel' : ''}" data-act="company" data-id="${esc(c.key)}"${c.key === sel ? ' aria-pressed="true"' : ' aria-pressed="false"'}>${esc(c.name)}</button>`)
+    .join('')}</nav>`
+}
+
 /** The whole panel. */
 export function renderApp(snap: Snapshot | null, ui: Ui, now: number): string {
   const m = modelOf(snap, ui)
@@ -392,9 +404,9 @@ export function renderApp(snap: Snapshot | null, ui: Ui, now: number): string {
 <header class="hh-top">
 <h1 class="hh-top-t">Human in the loop</h1>
 <span class="hh-top-s">${esc(read)}</span>
-${m.hidden > 0 || ui.allRepos ? `<button class="hh-btn ghost" data-act="repos">${ui.allRepos ? 'Default repos' : `All repos (+${m.hidden})`}</button>` : ''}
 <button class="hh-btn ghost icon${ui.busy ? ' busy' : ''}" data-act="refresh" aria-label="Refresh">${icon('refresh-cw')}</button>
 </header>
+${companies(snap)}
 ${snap?.error ? `<p class="hh-alert bad" role="alert">${icon('triangle-alert')}<span><b>Could not read the list.</b> ${esc(snap.error)}</span></p>` : ''}
 ${snap?.partial?.length ? `<p class="hh-alert" role="status">${icon('triangle-alert')}<span><b>Some sources were not read.</b> ${esc(snap.partial.join('; '))}</span></p>` : ''}
 <nav class="hh-tabs" aria-label="Views">

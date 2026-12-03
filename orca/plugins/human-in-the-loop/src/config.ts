@@ -1,3 +1,5 @@
+import type { Tones } from './protocol'
+
 // Everything company-specific lives here. The values are neutral; `loadCompany` fills them from the
 // machine's HQ config (`~/.orca-hq/config.json`, written by `agent-kit orca install` from the repo's
 // agent-kit.config.json "orca" block), so one plugin serves every company. With an ssh host set (a
@@ -37,8 +39,12 @@ export const COMPANY = {
   },
   /** The log of when asks open and close (and the Results lane) keeps this much. */
   log: { keepMs: 60 * 24 * 3_600_000, max: 3000 },
-  /** Repos the panel shows by default (a toggle shows all); empty: no filter. Filled from the HQ config. */
+  /** The company's repos: the panel reads and shows only these (GitHub, the board, Orca's worktrees); empty: no
+   *  filter. Filled from the HQ config. */
   repos: [] as string[],
+  /** The theme's amber and blue per mode (the HQ config's `tones`, from the company's orca.theme); null: the
+   *  theme built on this Mac, else the kit's defaults. */
+  tones: null as Tones | null,
   /** The CEO: the name behind its marker (its first letter), its Orca worktree (never an agent row) and the
    *  title of its terminal there. Filled from the HQ config's `ceo` block. */
   ceo: { name: 'CEO', worktree: '', title: 'CEO' },
@@ -86,6 +92,8 @@ export function applyHq(hq: Hq): void {
       if (v) COMPANY.ceo[key] = v
     }
   }
+  const tones = tonesOf(hq.tones)
+  if (tones) COMPANY.tones = tones
   const s = hq.stages
   if (s && typeof s === 'object') {
     if (Array.isArray(s.order) && s.order.length) COMPANY.stages.order = s.order.map(String)
@@ -96,6 +104,82 @@ export function applyHq(hq: Hq): void {
         .filter((h: Hq) => h && typeof h.stage === 'string' && typeof h.words === 'string')
         .map((h: Hq) => ({ stage: h.stage, words: new RegExp(h.words, 'i') }))
   }
+}
+
+/** `{ dark: { warn, blue }, light: { warn, blue } }` of #hex colours, or null. */
+export function tonesOf(v: unknown): Tones | null {
+  const hex = (x: unknown) => (typeof x === 'string' && /^#[0-9a-f]{3,8}$/i.test(x) ? x : '')
+  const mode = (m: unknown) => {
+    const o = m && typeof m === 'object' ? (m as Record<string, unknown>) : {}
+    const warn = hex(o.warn)
+    const blue = hex(o.blue)
+    return warn && blue ? { warn, blue } : null
+  }
+  const o = v && typeof v === 'object' ? (v as Record<string, unknown>) : {}
+  const dark = mode(o.dark)
+  const light = mode(o.light)
+  return dark && light ? { dark, light } : null
+}
+
+/** The values before any HQ config: a company of the list starts from these, so none of another's is left. */
+const NEUTRAL = structuredClone(COMPANY)
+
+/** Back to the neutral values (the list's companies: each is applied on its own, never over another). */
+export function resetCompany(): void {
+  Object.assign(COMPANY, structuredClone(NEUTRAL))
+}
+
+/** One company of the panel's list: its HQ is on `sshHost` (empty: this Mac); the rest comes from its HQ config. */
+export interface CompanyRef {
+  /** Its storage prefix and the switcher's id: the name, lower-case and dashed. */
+  key: string
+  name: string
+  sshHost: string
+  /** The checkout on its host; empty: its HQ config's `repoPath`. */
+  repoPath: string
+}
+
+/**
+ * The companies of the `companies` setting (or the HQ file's `companies` list). Either JSON,
+ * `[{ "name": "Maelstrom", "sshHost": "me@mini", "repoPath": "/Users/me/maelstrom" }, …]`, or one company per line
+ * (or between `;`) as `Name | sshHost | repoPath`, the last two optional. Entries without a name, and a second
+ * entry of the same name, are left out.
+ */
+export function companiesOf(v: unknown): CompanyRef[] {
+  let list: unknown = v
+  if (typeof v === 'string') {
+    const text = v.trim()
+    if (!text) return []
+    if (text.startsWith('[')) {
+      try {
+        list = JSON.parse(text)
+      } catch {
+        return []
+      }
+    } else
+      list = text
+        .split(/[;\n]/)
+        .map((line) => line.split('|').map((x) => x.trim()))
+        .map(([name = '', sshHost = '', repoPath = '']) => ({ name, sshHost, repoPath }))
+  }
+  if (!Array.isArray(list)) return []
+  const str = (x: unknown) => (typeof x === 'string' ? x.trim() : '')
+  const out: CompanyRef[] = []
+  for (const e of list) {
+    const o = e && typeof e === 'object' ? (e as Record<string, unknown>) : {}
+    const name = str(o.name)
+    const key = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+    if (!key || out.some((c) => c.key === key)) continue
+    out.push({ key, name, sshHost: str(o.sshHost) || str(o.ssh), repoPath: str(o.repoPath) })
+  }
+  return out
+}
+
+/** Does this repo belong to the company? Its `repos` list, case aside; an empty list holds every repo. */
+export function ofCompany(repo: string, repos: readonly string[] = COMPANY.repos): boolean {
+  if (!repos.length) return true
+  const r = repo.toLowerCase()
+  return repos.some((x) => x.toLowerCase() === r)
 }
 
 /** A config file's text as an object, or null when it is not one JSON object. */

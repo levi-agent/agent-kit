@@ -15,6 +15,11 @@ if [ -x "$ORCA_CLI" ]; then
       "$ORCA_CLI" plugin "$step" "$plugin" >/dev/null 2>&1 || "$ORCA_CLI" plugin "$step" "$plugin" || exit 1
     done
   done
+  # Each company's published theme (orca/themes, agent-kit orca theme --publish): content only, so validate.
+  for theme in orca/themes/*/; do
+    [ -f "$theme/orca-plugin.json" ] || continue
+    "$ORCA_CLI" plugin validate "$theme" >/dev/null 2>&1 || "$ORCA_CLI" plugin validate "$theme" || exit 1
+  done
 else
   echo "gates: Orca CLI not found, plugin tests skipped"
 fi

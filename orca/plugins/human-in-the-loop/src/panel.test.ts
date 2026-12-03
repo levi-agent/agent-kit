@@ -45,25 +45,25 @@ test('the view: Your turn in the sidebar, everything in a wide tab', () => {
   // The other sections are there as one-line headers, shut.
   assert.deepEqual(narrow.shows, { yours: true, working: true, stuck: true, handed: true })
   assert.deepEqual(narrow.shut, { yours: false, working: true, stuck: true, handed: true })
-  // The repo filter hides the row of a repo that is not the company's own.
-  assert.equal(narrow.hidden, 1)
-  assert.equal(narrow.yours.length, 8)
+  assert.equal(narrow.yours.length, 9)
   assert.equal(narrow.next?.id, snap.rows[0].id)
-  assert.equal(narrow.queue.length, 7)
+  assert.equal(narrow.queue.length, 8)
   assert.deepEqual(narrow.order, narrow.yours.map((r) => r.id))
   assert.equal(narrow.cur, narrow.order[0])
 
   const wide = modelOf(snap, ui({ wide: true }))
   assert.equal(wide.tab, 'all')
   assert.deepEqual(wide.shut, { yours: false, working: false, stuck: false, handed: false })
-  assert.equal(wide.order.length, 8 + 2 + 4 + 3)
+  assert.equal(wide.order.length, 9 + 2 + 4 + 3)
   assert.equal(wide.working.length, 2)
   assert.equal(wide.stuck.length, 4)
   // One result came back after his last look.
   assert.equal(wide.unseen, 1)
 
-  const all = modelOf(snap, ui({ allRepos: true }))
-  assert.equal(all.yours.length, 9)
+  // Only the company's repos: a row of another repo that still came is not shown, and there is no toggle for it.
+  const own = modelOf({ ...snap, repos: ['acme'] }, ui())
+  assert.equal(own.yours.length, 8)
+  assert.equal(own.yours.some((r) => r.repo === 'site'), false)
   const agents = modelOf(snap, ui({ tab: 'agents' }))
   assert.deepEqual(agents.shows, { yours: false, working: true, stuck: true, handed: false })
   assert.equal(agents.order.length, 6)
@@ -74,7 +74,7 @@ test('the view: Your turn in the sidebar, everything in a wide tab', () => {
 })
 
 test('the digests count only what is stated', () => {
-  const m = modelOf(busy(NOW), ui({ wide: true, allRepos: true }))
+  const m = modelOf(busy(NOW), ui({ wide: true }))
   // 3 + 1 + 5 minutes on the three rows that state them; the other six are not guessed.
   assert.equal(digestOf('yours', m, NOW, false), '9 min stated on 3 of 9, oldest wait 15 d')
   assert.equal(digestOf('yours', m, NOW, true), 'oldest 15 d')
@@ -328,7 +328,6 @@ test('Approve asks once more and has no key; Send back goes to the agent in his 
   t.app.draft('acme/671', 'the code field needs a label')
   await t.app.press('send', 'acme/671')
   // An Orca worktree's question is answered the same way: a fresh agent starts with his words.
-  t.app.ui.allRepos = true
   t.app.draft('orca:/work/acme-landing', 'the photo')
   await t.app.press('send', 'orca:/work/acme-landing')
   assert.deepEqual(t.acts().slice(1), [
@@ -387,8 +386,6 @@ test('views, folds, the repo filter, refresh and Mark seen', async () => {
   // In Your turn the agents' sections start shut; a press opens one.
   await t.app.press('fold', 'stuck')
   assert.equal(t.app.model().shut.stuck, false)
-  await t.app.press('repos')
-  assert.equal(t.app.model().yours.length, 9)
   await t.app.press('refresh')
   await t.app.press('seen')
   assert.deepEqual(t.calls.map(([n, i]) => [n, i]).slice(1), [
@@ -442,7 +439,7 @@ const rowsIn = (html: string) => (html.match(/<div class="hh-row[ "]/g) ?? []).l
 
 test('the panel as HTML: the next task in full, then one line per row', () => {
   const snap = busy(NOW)
-  const html = renderApp(snap, ui({ wide: true, allRepos: true }), NOW)
+  const html = renderApp(snap, ui({ wide: true }), NOW)
   assert.equal(count(html, '<div class="hh-next '), 1)
   assert.match(html, /Next for you<\/span><span class="hh-chip t keep">.*?3 min<\/span><span class="hh-id">AC-490<\/span><span class="hh-age old">waiting 8 d/)
   assert.match(html, /Unblocks: Google can index the SEO pages \(launch stage\)/)
@@ -478,8 +475,8 @@ test('the panel as HTML: the next task in full, then one line per row', () => {
   const narrow = renderApp(snap, ui(), NOW)
   assert.equal(count(narrow, 'hh-cols split'), 0)
   assert.equal(count(narrow, 'hh-sec shut'), 3)
-  assert.equal(rowsIn(narrow), 7)
-  assert.match(narrow, /All repos \(\+1\)/)
+  assert.equal(rowsIn(narrow), 8)
+  assert.equal(/All repos|data-act="repos"/.test(narrow), false)
 })
 
 test('the detail: the ask, the steps, the buttons, the box, the history and the links', () => {
@@ -504,7 +501,7 @@ test('the detail: the ask, the steps, the buttons, the box, the history and the 
   assert.match(result, /<b>Reviewer\.<\/b> Pass in round 1: 2 minor\./)
   // No Approve on a board task, and no box on a PR.
   assert.equal(/data-act="approve"/.test(you), false)
-  assert.equal(/<textarea/.test(renderApp(snap, ui({ open: 'pr:acme/site#12', allRepos: true }), NOW)), false)
+  assert.equal(/<textarea/.test(renderApp(snap, ui({ open: 'pr:acme/site#12' }), NOW)), false)
 
   const stuck = renderApp(snap, ui({ tab: 'agents', open: 'acme/587' }), NOW)
   assert.match(stuck, /What the CEO does/)
@@ -549,4 +546,88 @@ test('a memo as HTML: steps, links that open outside, nothing raw', () => {
   assert.match(html, /<pre class="hh-pre">&lt;b&gt;raw&lt;\/b&gt;<\/pre>/)
   assert.equal(inline('a < b & "c"'), 'a &lt; b &amp; &quot;c&quot;')
   assert.equal(md(''), '')
+})
+
+test('two companies: a switcher, one company at a time; one company: none', async () => {
+  const two = (company: string, rows: Row[]): Snapshot => ({
+    ...busy(NOW),
+    rows,
+    companies: [
+      { key: 'maelstrom', name: 'Maelstrom' },
+      { key: 'leverage', name: 'Leverage' },
+    ],
+    company,
+  })
+  const m = two('maelstrom', busy(NOW).rows)
+  const html = renderApp(m, ui(), NOW)
+  assert.match(html, /<nav class="hh-cos" aria-label="Company"><button class="hh-co sel" data-act="company" data-id="maelstrom" aria-pressed="true">Maelstrom<\/button><button class="hh-co" data-act="company" data-id="leverage" aria-pressed="false">Leverage<\/button><\/nav>/)
+  // One company (a mini, or the single-company settings): no switcher.
+  assert.equal(/hh-cos/.test(renderApp(busy(NOW), ui(), NOW)), false)
+  assert.equal(/hh-cos/.test(renderApp({ ...busy(NOW), companies: [{ key: 'acme', name: 'Acme' }], company: 'acme' }, ui(), NOW)), false)
+
+  // A press asks the worker for that company and shows its answer at once; an answer about the company before,
+  // asked before the switch, is not shown over it.
+  const lev = two('leverage', [])
+  let late: (s: Snapshot) => void = () => {}
+  const calls: [string, unknown][] = []
+  let lists = 0
+  const app = createApp(
+    {
+      request: async (name, input) => {
+        calls.push([name, input])
+        if (name === 'company.pick') return lev
+        if (name === 'review.list' && lists++ === 1) return new Promise<Snapshot>((r) => (late = r))
+        return lists > 2 ? lev : m
+      },
+      open: null,
+      now: () => NOW,
+    },
+    () => {},
+  )
+  await app.load(false)
+  assert.equal(app.snap?.company, 'maelstrom')
+  await app.press('pick', m.rows[0].id)
+  const slow = app.load(false)
+  await app.press('company', 'leverage')
+  assert.deepEqual(calls.find(([n]) => n === 'company.pick'), ['company.pick', { key: 'leverage' }])
+  assert.equal(app.snap?.company, 'leverage')
+  assert.deepEqual(app.model().yours, [])
+  assert.equal(app.ui.open, '')
+  late(m)
+  await slow
+  assert.equal(app.snap?.company, 'leverage', 'the Maelstrom answer that came late is not shown')
+  // Later answers are shown whatever company they are about: the worker serves the one it serves now (the companies
+  // setting cleared or edited, or another panel of this Orca picked another one), also on a refresh.
+  const single: Snapshot = { ...busy(NOW), at: NOW + 1 }
+  const answers = [single, { ...m, at: NOW + 2 }]
+  const later = createApp(
+    {
+      request: async (name) => (name === 'company.pick' ? lev : name === 'review.list' ? answers.shift() ?? m : null),
+      open: null,
+      now: () => NOW,
+    },
+    () => {},
+  )
+  await later.press('company', 'leverage')
+  assert.equal(later.snap?.company, 'leverage')
+  await later.load(false)
+  assert.equal(later.snap?.company, undefined, 'the single-company answer after the setting was cleared')
+  assert.equal(later.snap?.at, NOW + 1)
+  await later.load(true)
+  assert.equal(later.snap?.company, 'maelstrom', 'a company another panel picked')
+  assert.equal(later.snap?.at, NOW + 2)
+  // The same company again: nothing to do.
+  const n = calls.length
+  await app.press('company', 'leverage')
+  assert.equal(calls.length, n)
+})
+
+test("a cut file list is a quiet word in its row's detail, never the panel's warning", () => {
+  const snap = busy(NOW)
+  const list = renderApp(snap, ui({ wide: true }), NOW)
+  assert.equal(/first 100 files/.test(list), false)
+  assert.equal(/hh-alert/.test(list), false)
+  const open = renderApp(snap, ui({ open: 'pr:acme/site#12' }), NOW)
+  assert.match(open, /<span class="hh-fact quiet">.*?Only the first 100 files were read<\/span>/)
+  assert.equal(/hh-alert/.test(open), false)
 })

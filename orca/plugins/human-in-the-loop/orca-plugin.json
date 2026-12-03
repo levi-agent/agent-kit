@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "human-in-the-loop",
   "name": "Human in the loop",
-  "version": "0.11.0",
-  "description": "Whose turn every task is: the one thing that is next for the owner in full, then a queue (specs, designs and results to approve, agents' questions, the board's You: tasks), beside the tasks agents work on or are stuck on with what the CEO does about each, and what was handed back today. From the work board, Orca's own worktrees and GitHub. Company values come from the HQ config that agent-kit orca install writes.",
+  "version": "0.12.0",
+  "description": "Whose turn every task is, for one company at a time: the one thing that is next for the owner in full, then a queue (specs, designs and results to approve, agents' questions, the board's You: tasks), beside the tasks agents work on or are stuck on with what the CEO does about each, and what was handed back today. From the work board, Orca's own worktrees and GitHub, only the company's repos. Company values come from the HQ config that agent-kit orca install writes; a MacBook reads it from the mini, and switches between companies when paired with several.",
   "engines": {
     "orca": ">=1.4.248"
   },
@@ -38,44 +38,51 @@
     ],
     "settings": [
       {
+        "key": "companies",
+        "title": "Companies",
+        "description": "Empty: one company, from the fields below and the HQ config. On a MacBook paired with several minis: one company per line or between semicolons, as Name | ssh host | checkout path (the path may be left out: the host's HQ config names it), for example \"Maelstrom | me@maelstrom-mini; Leverage | me@leverage-mini\". The panel shows one company at a time, with a switcher; everything else comes from each host's HQ config, read over ssh.",
+        "type": "string",
+        "default": ""
+      },
+      {
         "key": "repoPath",
         "title": "Company checkout",
-        "description": "The checkout whose vendored agent-kit reads the review list. Empty: the HQ config (with an ssh host, the host's, read over ssh; else ~/.orca-hq/config.json, written by agent-kit orca install).",
+        "description": "The checkout whose vendored agent-kit reads the review list. Empty: the HQ config (with an ssh host, the host's, read over ssh; else ~/.orca-hq/config.json, written by agent-kit orca install). With a companies list this setting does not apply.",
         "type": "string",
         "default": ""
       },
       {
         "key": "boardPath",
         "title": "Work board data folder",
-        "description": "The work board's data folder: its bin/herdr-projects lists the You: tasks and agent asks. Empty: the HQ config (with an ssh host, the host's, read over ssh; else ~/.orca-hq/config.json, written by agent-kit orca install).",
+        "description": "The work board's data folder: its bin/herdr-projects lists the You: tasks and agent asks. Empty: the HQ config (with an ssh host, the host's, read over ssh; else ~/.orca-hq/config.json, written by agent-kit orca install). With a companies list this setting does not apply.",
         "type": "string",
         "default": ""
       },
       {
         "key": "sshHost",
         "title": "Run on another Mac over ssh",
-        "description": "Empty on the Orca host. On another Mac: the host's ssh name (for example user@mini over Tailscale), so the board, GitHub login and checkout there are used; the paths and the company settings (its HQ config, read over ssh and kept for when it is away) are then the host's. Empty: sshHost in this Mac's ~/.orca-hq/config.json, if any.",
+        "description": "Empty on the Orca host. On another Mac: the host's ssh name (for example user@mini over Tailscale), so the board, GitHub login and checkout there are used; the paths and the company settings (its HQ config, read over ssh and kept for when it is away) are then the host's. Empty: sshHost in this Mac's ~/.orca-hq/config.json, if any. With a companies list this setting does not apply.",
         "type": "string",
         "default": ""
       },
       {
         "key": "orcaPath",
         "title": "Orca CLI",
-        "description": "The orca binary that lists Orca worktrees and starts their agents. Empty: the HQ config (with an ssh host, the host's, read over ssh; else ~/.orca-hq/config.json, written by agent-kit orca install). Else the app bundle.",
+        "description": "The orca binary that lists Orca worktrees and starts their agents. Empty: the HQ config (with an ssh host, the host's, read over ssh; else ~/.orca-hq/config.json, written by agent-kit orca install). Else the app bundle. With a companies list this setting does not apply.",
         "type": "string",
         "default": ""
       },
       {
         "key": "notesDir",
         "title": "Orca notes",
-        "description": "Where Orca agents write their closing notes (the epilogue, step 8). Empty: the HQ config (with an ssh host, the host's, read over ssh; else ~/.orca-hq/config.json, written by agent-kit orca install).",
+        "description": "Where Orca agents write their closing notes (the epilogue, step 8). Empty: the HQ config (with an ssh host, the host's, read over ssh; else ~/.orca-hq/config.json, written by agent-kit orca install). With a companies list this setting does not apply.",
         "type": "string",
         "default": ""
       },
       {
         "key": "nodePath",
         "title": "Node",
-        "description": "The node binary that runs agent-kit. Empty: the HQ config (with an ssh host, the host's, read over ssh; else ~/.orca-hq/config.json, written by agent-kit orca install). Else /opt/homebrew/bin/node.",
+        "description": "The node binary that runs agent-kit. Empty: the HQ config (with an ssh host, the host's, read over ssh; else ~/.orca-hq/config.json, written by agent-kit orca install). Else /opt/homebrew/bin/node. With a companies list this setting does not apply.",
         "type": "string",
         "default": ""
       }

@@ -47,12 +47,18 @@ export function createApp(host: Host, paint: () => void): App {
   }
 
   let reading = 0
+  /** Counts switcher presses: an answer to a read asked before a press is about the company before, and is not shown.
+   * Every other answer is: the worker answers for the company it serves now, whatever the panel picked before
+   * (the companies setting changed, or another panel of this Orca picked another one). */
+  let picks = 0
   const load = async (fresh: boolean): Promise<void> => {
+    const asked = picks
     reading++
     ui.busy = true
     paint()
     try {
-      snap = (await host.request('review.list', { fresh }, { timeoutMs: 120_000 })) as Snapshot
+      const got = (await host.request('review.list', { fresh }, { timeoutMs: 120_000 })) as Snapshot
+      if (asked === picks) snap = got
     } catch (e) {
       snap = { ...(snap ?? { rows: [], at: 0, partial: [] }), error: message(e) }
     } finally {
@@ -173,10 +179,27 @@ export function createApp(host: Host, paint: () => void): App {
         ui.confirm = ''
         paint()
         return { reveal: true }
-      case 'repos':
-        ui.allRepos = !ui.allRepos
+      case 'company': {
+        // Another company: its last read shows at once (never a row of the one before), a new read follows.
+        if (!id || id === snap?.company) return {}
+        picks++
+        ui.open = ''
+        ui.cur = ''
+        ui.confirm = ''
+        reading++
+        ui.busy = true
         paint()
+        try {
+          // The worker shows the one it knows: a key no longer in the list keeps the company it had.
+          snap = (await host.request('company.pick', { key: id }, { timeoutMs: 120_000 })) as Snapshot
+        } catch (e) {
+          snap = { ...(snap ?? { rows: [], at: 0, partial: [] }), error: message(e) }
+        } finally {
+          if (--reading === 0) ui.busy = false
+          paint()
+        }
         return {}
+      }
       case 'refresh':
         await load(true)
         return {}

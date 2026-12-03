@@ -325,12 +325,14 @@ export async function collectPrs({ gh, repos, remote, rows = [], readReport = ()
         }
         for (const pr of prs) {
           const task = byUrl.get(pr.url) ?? null
+          let cut = ''
           if ((pr.files ?? []).length >= FILE_CAP) {
             try {
               const all = (await gh(['api', '--paginate', `repos/${slug}/pulls/${pr.number}/files`, '--jq', '.[].filename'])).split('\n').filter(Boolean)
               if (all.length) pr.files = all.map((path) => ({ path }))
             } catch {
-              errors.push(`${repo.name}#${pr.number}: only the first ${FILE_CAP} files were read`)
+              cut = `only the first ${FILE_CAP} files were read`
+              errors.push(`${repo.name}#${pr.number}: ${cut}`)
             }
           }
           const files = (pr.files ?? []).map((f) => f.path)
@@ -362,7 +364,8 @@ export async function collectPrs({ gh, repos, remote, rows = [], readReport = ()
             task,
             report: task ? readReport(task.id) : '',
           })
-          if (item) items.push(item)
+          // The row says it too, quietly: a panel shows it there and not as a warning over the whole list.
+          if (item) items.push(cut ? { ...item, note: cut } : item)
         }
       } catch (e) {
         errors.push(`${repo.name}: ${String(e.message ?? e).split('\n')[0].slice(0, 120)}`)

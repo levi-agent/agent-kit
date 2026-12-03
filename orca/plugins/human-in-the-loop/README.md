@@ -1,6 +1,6 @@
 # Human in the loop
 
-The Orca sidebar panel that shows what waits for the owner (agent-kit `docs/orca.md`). Company values (owner, ref prefix, board, stage command, the CEO) come from `~/.orca-hq/config.json`, written by `agent-kit orca install` on the Orca host (the mini). Another Mac reads the mini's copy over ssh ("On a MacBook" below).
+The Orca sidebar panel that shows what waits for the owner (agent-kit `docs/orca.md`). Company values (owner, ref prefix, board, stage command, the CEO) come from `~/.orca-hq/config.json`, written by `agent-kit orca install` on the Orca host (the mini). Another Mac reads the mini's copy over ssh ("On a MacBook" below), and one MacBook can show several companies, one at a time ("Two companies on one MacBook"). A panel shows one company's repos only ("One company's repos" at the end).
 
 ## On a MacBook
 
@@ -20,7 +20,27 @@ uses it while the mini cannot be reached, trying again after a minute. Order, la
 a local `~/.orca-hq/config.json` if one is there, the mini's HQ config, the plugin settings. `sshHost` comes
 only from this Mac (a setting or its own file). Orca updates the plugin itself (startup and every 6 hours),
 and a new field in the mini's config (the `ceo` block) arrives within 5 minutes, so the MacBook needs no
-command to stay current.
+command to stay current. The theme's amber and blue come the same way (the HQ config's `tones`); the theme
+itself is a catalog plugin too (`biering.<company>-theme`, agent-kit `docs/orca.md`).
+
+## Two companies on one MacBook (KIT-35)
+
+One Orca app paired with two minis (Maelstrom's and Leverage's) sets one setting, "Companies" (`companies`): one
+company per line or between semicolons, `Name | ssh host | checkout path` (the path may be left out: the host's
+HQ config names it), for example
+
+    Maelstrom | lucy@maelstrom-mini; Leverage | chris@leverage-mini
+
+or the same as JSON (`[{"name": "Maelstrom", "sshHost": "lucy@maelstrom-mini", "repoPath": "…"}]`). The panel
+then shows one company at a time with a switcher at the top (Maelstrom | Leverage); the pick is kept in plugin
+storage, so this Orca opens on it next time. Each company is read from its own host's HQ config only (nothing of
+another company is left over: neutral values, then its config), keeps its own rows, wait log, last-looked mark
+and copy of its host's config (storage keys `<key>:last`, `<key>:hq`, …), and is read only while it is shown.
+A read of the company shown before a switch is dropped. The status bar count is the shown company's, with its
+name. A company without an ssh host is this Mac (its own `~/.orca-hq/config.json`). With a list, the
+single-company fields (sshHost, repoPath, boardPath, …) do not apply; without one (a mini, or a MacBook paired with
+one mini) they work as before, with no switcher and the storage keys of before. Moving from those to a list, the
+company whose ssh host the panel read before takes over its wait log, last-looked mark and last read, once.
 
 ## How it is built
 
@@ -38,7 +58,7 @@ command to stay current.
   changed files, he approves as himself) and keeps "2. Approve and merge" off until a Refresh shows GitHub
   has his approval. The plugin never posts a GitHub review.
 - `src/facts.ts`, `src/handoff.ts`: who holds a task and how it got there ("Whose turn it is" below).
-- `src/config.ts`: the `COMPANY` object with neutral defaults, filled from the HQ config (this Mac's file and, with `sshHost`, the host's: `mergeHq`); settings still win. `src/hq.test.ts` tests the host read.
+- `src/config.ts`: the `COMPANY` object with neutral defaults, filled from the HQ config (this Mac's file and, with `sshHost`, the host's: `mergeHq`); settings still win. `companiesOf` reads the companies list. `src/hq.test.ts` tests the host read, `src/company.test.ts` the company scope and the switcher.
 - `src/stages.ts`, `src/log.ts`: the stage an ask unblocks (from `pnpm loop stages`) and the open/close log with the last-looked mark (MB-702); pure, tested in `src/lanes.test.ts`.
 - `src/fixtures.ts`: a busy and an empty day at a made-up company, for the tests and the panel shots.
 - `src/rows.ts`, `src/orca-rows.ts`: pure mapping from the sources to `Row`s (`src/protocol.ts`).
@@ -111,12 +131,14 @@ back on a result), `o` opens the row's links, `Cmd+Enter` in the box sends it. A
 once more.
 
 Every action of the earlier panel is here: Done / Grant it, Answer, Approve (spec, design, result; the
-GitHub step first where a PR needs his own approval), Send back, Open, All repos, Refresh, Mark seen.
+GitHub step first where a PR needs his own approval), Send back, Open, Refresh, Mark seen. (All repos went in
+KIT-35: a panel holds its company's repos only.)
 
 Colours are Orca's own: a frame gets the active theme as `--orca-*` variables and a `light` or `dark`
 class, so the panel follows Orca's theme live. Amber and blue are not among those variables: the worker
-reads them from the theme agent-kit built on this Mac (`~/.orca-hq/theme/plugin/themes/`, the chart
-tokens), and `panel.css` holds the kit's theme defaults for a Mac without one.
+reads them from the company's HQ config (`tones`, from its `orca.theme`; over ssh on a MacBook), else from a
+theme agent-kit built on this Mac (`~/.orca-hq/theme/plugin/themes/`, the chart tokens), and `panel.css` holds
+the kit's neutral defaults (never a company's colours) for a Mac without either.
 
 Limits: the panel is for the desktop app. Orca's browser clients (`orca serve`) load a frame as one
 sandboxed document without files beside it, so the panel does not load there. `o` and the link buttons
@@ -168,8 +190,12 @@ Done: a You: task is reported done on the board and the CEO inbox gets a line; a
 (a permission: "Yes, go ahead."). Answer: a You: task gets his words appended to its description
 (`herdr-projects describe`) and the CEO inbox a line; an agent gets them with `herdr-projects tell`.
 
-## Repos and refresh
+## One company's repos, and refresh (KIT-35)
 
-With `repos` in the company's `orca` block (`agent-kit.config.json`), the panel and the status bar count show
-those repos' PRs by default; the "All repos (+n)" button shows every repo. Empty `repos`: no filter. The
-worker and an open panel read again every minute, and right after a Done or send back.
+`repos` in the company's `orca` block (`agent-kit.config.json`, so the HQ config) is the company: the panel reads and
+shows those repos only. GitHub is asked about no other repo (`agent-kit review list --repos a,b`), and the board's
+tasks, Orca's worktrees and agents of another repo are left out, so a board or an Orca host that also holds
+another company's repo shows none of it, warns about none of it and spends no read on it. An error of another
+repo from an older agent-kit is dropped too. "Only the first 100 files were read" (gh cut a PR's file list) is a
+quiet line in that PR's detail, never the warning over the list. Empty `repos`: every repo. The worker and an
+open panel read again every minute, and right after a Done or send back.

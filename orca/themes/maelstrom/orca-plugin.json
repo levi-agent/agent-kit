@@ -1,0 +1,65 @@
+{
+  "manifestVersion": 2,
+  "id": "maelstrom-theme",
+  "name": "Maelstrom Theme",
+  "version": "1.0.0",
+  "description": "Maelstrom for Orca: app, terminal and file-icon themes (dark and light) plus Hanken Grotesk and JetBrains Mono. Built by agent-kit from the repo's brand tokens.",
+  "license": "UNLICENSED",
+  "engines": {
+    "orca": ">=1.4.253"
+  },
+  "execution": "data",
+  "contributes": {
+    "themes": [
+      {
+        "id": "maelstrom-dark",
+        "title": "Maelstrom Dark",
+        "path": "themes/maelstrom-dark.json"
+      },
+      {
+        "id": "maelstrom-light",
+        "title": "Maelstrom Light",
+        "path": "themes/maelstrom-light.json"
+      }
+    ],
+    "terminalThemes": [
+      {
+        "id": "maelstrom-dark",
+        "title": "Maelstrom Dark",
+        "path": "terminal/maelstrom-dark.json"
+      },
+      {
+        "id": "maelstrom-light",
+        "title": "Maelstrom Light",
+        "path": "terminal/maelstrom-light.json"
+      }
+    ],
+    "iconThemes": [
+      {
+        "id": "maelstrom-icons",
+        "title": "Maelstrom Icons",
+        "path": "icons/maelstrom.json"
+      }
+    ],
+    "fonts": [
+      {
+        "family": "Hanken Grotesk",
+        "faces": [
+          {
+            "path": "fonts/hanken-grotesk-latin-wght-normal.woff2",
+            "weight": "100 900"
+          }
+        ]
+      },
+      {
+        "family": "JetBrains Mono",
+        "faces": [
+          {
+            "path": "fonts/jetbrains-mono-latin-wght-normal.woff2",
+            "weight": "100 800"
+          }
+        ]
+      }
+    ]
+  }
+}

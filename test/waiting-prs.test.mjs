@@ -239,6 +239,11 @@ describe('collecting across repos', () => {
     assert.match(ok.items[0].why.join(), /gate path: apps\/care\/late\.ts/, 'a gate path past the 100th file')
     const cut = await collectPrs({ ...base, repos: [base.repos[0]], gh: make(false) })
     assert.deepEqual(cut.errors, ['web#7: only the first 100 files were read'])
+    // A PR that waits for him anyway (a gate path among the first 100): its row says it too, quietly.
+    const gated = Array.from({ length: 100 }, (_, i) => ({ path: i ? `src/f${i}.ts` : 'apps/care/a.ts' }))
+    const cutGate = await collectPrs({ ...base, repos: [base.repos[0]], gh: async (args) => (args[0] === 'pr' ? JSON.stringify([pr({ files: gated })]) : make(false)(args)) })
+    assert.deepEqual(cutGate.items.map((i) => i.note), ['only the first 100 files were read'])
+    assert.equal(ok.items[0].note, undefined)
   })
 
   it('his approval at an older commit holds when only main was merged in since, and only then', async () => {

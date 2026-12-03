@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "icons": {
+    "file": "icons/file.svg",
+    "folder": "icons/folder.svg",
+    "folder-open": "icons/folder-open.svg"
+  },
+  "fileNames": {
+    "package.json": "icons/package.svg",
+    "pnpm-lock.yaml": "icons/package.svg",
+    "tsconfig.json": "icons/file-json.svg"
+  },
+  "fileExtensions": {
+    "ts": "icons/file-code.svg",
+    "tsx": "icons/file-code.svg",
+    "js": "icons/file-code.svg",
+    "jsx": "icons/file-code.svg",
+    "mjs": "icons/file-code.svg",
+    "cjs": "icons/file-code.svg",
+    "mts": "icons/file-code.svg",
+    "py": "icons/file-code.svg",
+    "rs": "icons/file-code.svg",
+    "go": "icons/file-code.svg",
+    "sh": "icons/file-code.svg",
+    "zsh": "icons/file-code.svg",
+    "css": "icons/file-code.svg",
+    "html": "icons/file-code.svg",
+    "vue": "icons/file-code.svg",
+    "astro": "icons/file-code.svg",
+    "swift": "icons/file-code.svg",
+    "kt": "icons/file-code.svg",
+    "json": "icons/file-json.svg",
+    "jsonc": "icons/file-json.svg",
+    "md": "icons/file-text.svg",
+    "mdx": "icons/file-text.svg",
+    "txt": "icons/file-text.svg"
+  },
+  "folderNames": {},
+  "folderNamesExpanded": {}
+}

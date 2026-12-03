@@ -139,6 +139,7 @@ export function toRows(data: unknown): Row[] {
         canApprove: kind !== 'pr',
         task: kind === 'pr' ? '' : str(it.id),
         github,
+        ...(str(it.note) ? { note: str(it.note) } : {}),
       } satisfies Row
     })
 }

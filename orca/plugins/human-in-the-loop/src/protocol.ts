@@ -79,6 +79,8 @@ export interface Row {
   history?: Handoff[]
   /** The board review's verdict on a result ("pass, 2 minor"); '' or missing when none. */
   verdict?: string
+  /** A quiet word about how it was read ("only the first 100 files were read"): shown on this row only. */
+  note?: string
 }
 
 /** A task an agent holds: working on it, or stuck (handoff.ts agentRows, from the board and Orca). */
@@ -172,8 +174,12 @@ export interface Snapshot {
   error: string
   /** Repos the review list could not read (agent-kit's `errors`). */
   partial: string[]
-  /** The repos shown by default (the HQ config's `repos`, known to the worker only); empty: all. */
+  /** The company's repos (the HQ config's `repos`): the worker reads and sends only these; empty: all. */
   repos?: string[]
+  /** The companies this panel switches between (the `companies` setting); fewer than two: no switcher. */
+  companies?: { key: string; name: string }[]
+  /** The company this snapshot is of (its key); '' for the one company of the single-company settings. */
+  company?: string
   /** Each product's stage today; empty before the first read of the loop. */
   stages?: ProductStage[]
   /** His 'last looked' mark, ms: Results are the asks closed after it. */
@@ -229,6 +235,8 @@ declare module 'orca' {
     /** Sets 'last looked' to now: the Results lane starts again from here. */
     'looked.mark': { input: Record<string, never>; output: { looked: number } }
     'review.back': { input: { id: string; text: string }; output: ActionResult }
+    /** Shows another company of the list (remembered by this Orca); answers its last read at once. */
+    'company.pick': { input: { key: string }; output: Snapshot }
   }
   interface PluginPanelEvents {
     /** Posted to every open panel after a read: the panel asks for the list again (a post is at most 256 KiB,

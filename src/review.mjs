@@ -2,9 +2,10 @@
 /**
  * The review list in herdr (rules/spec-review.md, rules/result-review.md, rules/design-review.md, README "Review list").
  *
- *   agent-kit review [list] [--json] [--all]  everything that waits for you, newest first: specs, designs, results, PRs,
- *                                          every task that says "Needs you" or is blocked on you; only this repo's
- *                                          review.repos, as the pane shows them (--all: every repo)
+ *   agent-kit review [list] [--json] [--all] [--repos a,b]  everything that waits for you, newest first: specs, designs,
+ *                                          results, PRs, every task that says "Needs you" or is blocked on you; only this
+ *                                          repo's review.repos, as the pane shows them (--repos: these repos, a company's;
+ *                                          --all: every repo). With --repos GitHub is read only for those
  *   agent-kit review prs [--json]          only the PRs (open, where your approval blocks), across repos
  *   agent-kit review pane                  the review list pane (the plugin runs it)
  *   agent-kit review open-pane             open that pane below the work board (else beside the focused pane), or focus it
@@ -148,9 +149,15 @@ function taskReport(id) {
   const dir = join(data, 'tasks', ...String(id).split('/'))
   return [readFile(join(dir, 'closing-note.md')), ...['report.md', 'report.txt'].map((f) => readFile(join(dir, 'artifacts', 'report', f)))].filter(Boolean).join('\n\n')
 }
-/** The PRs that wait for the owner, across the repos the board knows (its repos.json: name → checkout). */
-async function waitingPrs() {
-  const repos = Object.entries(readJson(join(data, 'repos.json'), {})).map(([name, root]) => ({ name, root }))
+/**
+ * The PRs that wait for the owner, across the repos the board knows (its repos.json: name → checkout); `only`
+ * names some of them (a company's repos): GitHub is asked about no other repo.
+ */
+async function waitingPrs(only = []) {
+  const want = new Set(only.map((r) => String(r).toLowerCase()))
+  const repos = Object.entries(readJson(join(data, 'repos.json'), {}))
+    .map(([name, root]) => ({ name, root }))
+    .filter((r) => !want.size || want.has(r.name.toLowerCase()))
   const agent = readJson(join(data, 'gh-user.json'), {}).login
   return collectPrs({ gh, repos, remote: git, rows: board.list(), readReport: taskReport, env: { ...env, AGENT_KIT_REVIEW_OWNER: OWNER }, agents: agent ? [agent] : [], ownerNames: ownerNames() })
 }
@@ -237,7 +244,7 @@ async function cmdApprove() {
   // A result whose PR also waits on GitHub is approved there first (the board's merge would fail).
   if (it.kind === 'result' && it.prUrl) {
     try {
-      const pr = (await waitingPrs()).items.find((p) => p.url === it.prUrl)
+      const pr = (await waitingPrs(it.repo ? [it.repo] : [])).items.find((p) => p.url === it.prUrl)
       if (pr && !(githubAt && pr.head === githubAt)) it.github = pr.key
     } catch {}
   }
@@ -271,9 +278,9 @@ function cmdBack() {
 }
 
 /** The PRs, or exit with why GitHub could not be read for every repo. */
-async function prsOrDie() {
+async function prsOrDie(only = []) {
   try {
-    return await waitingPrs()
+    return await waitingPrs(only)
   } catch (e) {
     return die(e.message)
   }
@@ -303,10 +310,13 @@ const rowText = (it, now = Date.now()) =>
 async function cmdList() {
   const all = flag('all')
   const json = flag('json')
+  // --repos a,b: a company's repos (the Orca panel's HQ config); else the pane's repos (review.repos of the config
+  // above, AGENT_KIT_REVIEW_PANE_REPOS): the same rows as the pane shows. With --repos GitHub is read for those
+  // repos only (another company's PRs are never asked for); the pane's repos read them all, to count the rest.
+  const named = [...new Set((option('repos') ?? '').split(',').map((s) => s.trim()).filter(Boolean))]
+  const repos = named.length ? named : all ? [] : thisPanesRepos()
   const designs = waitingOrDie()
-  const prs = await prsOrDie()
-  // The pane's repos (review.repos of the config above, AGENT_KIT_REVIEW_PANE_REPOS): the same rows as the pane shows.
-  const repos = all ? [] : thisPanesRepos()
+  const prs = await prsOrDie(named)
   const { items, hidden } = forRepos(merge(designs, prs.items, { keyOf: board.repoKey, answered: prs.answered ?? [] }), repos)
   // `designs` keeps its name for scripts that read it: every task kind (spec, design, result, plan, stuck, needs).
   if (json) return console.log(JSON.stringify({ items, designs, prs: prs.items, errors: prs.errors, answered: prs.answered ?? [], repos, hidden }, null, 2))

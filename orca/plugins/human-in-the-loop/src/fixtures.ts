@@ -154,6 +154,7 @@ export function busy(now: number): Snapshot {
       line: 'fix(site): footer links',
       why: 'Needs your approval on GitHub.',
       links: [{ url: 'https://github.com/acme/site/pull/12', label: 'Pull request #12' }],
+      note: 'only the first 100 files were read',
       ci: 'passing',
       at: ago(21 * H),
       hand: { holder: 'you', from: 'agent', since: ago(21 * H) },
@@ -320,7 +321,8 @@ export function busy(now: number): Snapshot {
     at: now,
     error: '',
     partial: [],
-    repos: ['acme'],
+    // The company's repos: its product and its site.
+    repos: ['acme', 'site'],
     looked: ago(H),
     agents,
     handed,

@@ -7,7 +7,7 @@
  *     "plugins": ["human-in-the-loop", "agentsgym-numbers", "hindsight-graph"],   // default: the first
  *     "board": "/Users/me/.herdr-projects/data",         // the work board's data folder
  *     "refPrefix": { "acme": "AC" },                     // board task acme/12 shown as AC-12
- *     "repos": ["acme", "agent-kit"],                     // repos whose PRs the HITL panel shows by default (empty: all)
+ *     "repos": ["acme", "agent-kit"],                     // the company: the HITL panel reads and shows only these (empty: all)
  *     "stages": { "command": ["scripts/loop.mjs", "stages", "--json"], "order": [...], "none": "company",
  *                 "hints": [{ "stage": "monetise", "words": "\\b(ads?|paid)\\b" }] },
  *     "agentsgym": { "host": "https://t.example.com", "title": "Acme", "keys": ["AGENTSGYM_API_KEY"] },
@@ -22,6 +22,7 @@
  *   }
  */
 import { isAbsolute, resolve } from 'node:path'
+import { slug, themeTones } from './orca-theme.mjs'
 
 /** Every plugin the kit ships: its folder under orca/plugins and its manifest id. */
 export const PLUGINS = {
@@ -84,9 +85,18 @@ export function hqConfig(orca, { repoPath, home }) {
       worktree: isAbsolute(orca.ceo.worktree) ? orca.ceo.worktree : resolve(repoPath, orca.ceo.worktree),
       title: orca.ceo.terminalTitle ?? 'CEO',
     }
+  // The theme's amber and blue: Human in the loop reads them from here, on the mini and (over ssh) on a MacBook.
+  if (orca.theme) hq.tones = themeTones(orca.theme)
   if (orca.plugins.includes('agentsgym-numbers') && orca.agentsgym) hq.agentsgym = orca.agentsgym
   if (orca.plugins.includes('hindsight-graph') && orca.hindsight) hq.hindsight = orca.hindsight
   return hq
+}
+
+/** The theme's catalog plugin, `biering.<name>-theme` (orca/themes/<name>, `agent-kit orca theme --publish`); null without a theme. */
+export function themePlugin(orca) {
+  if (!orca.theme) return null
+  const id = orca.theme.id ?? slug(orca.theme.name ?? orca.company)
+  return { id, plugin: `${id}-theme`, catalogId: `${PUBLISHER}.${id}-theme`, localId: `local.${id}-theme` }
 }
 
 /** `{{key}}` replaced from `vars`; a key without a value is an error, never a silent blank. */

@@ -351,3 +351,15 @@ export function iconTheme() {
     folderNamesExpanded: {},
   }
 }
+
+/**
+ * The two colours a plugin frame does not get from Orca (amber and blue, the `--chart-3` and `--chart-2` tokens)
+ * per mode. They go into the HQ config, so Human in the loop on a MacBook gets the company's own over ssh.
+ */
+export function themeTones(theme = {}) {
+  const of = (mode) => {
+    const p = { ...DEFAULT_PALETTES[mode], ...(theme[mode] ?? {}) }
+    return { warn: p.yellow, blue: p.blue }
+  }
+  return { dark: of('dark'), light: of('light') }
+}

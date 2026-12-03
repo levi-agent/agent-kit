@@ -6,7 +6,19 @@ import { appendFile, readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { ORCA_ID, orcaPrompt, orcaRows } from './orca-rows'
-import { applyHq, COMPANY, type Hq, hqConfigPath, hqOf, mergeHq, readHq } from './config'
+import {
+  applyHq,
+  COMPANY,
+  type CompanyRef,
+  companiesOf,
+  type Hq,
+  hqConfigPath,
+  hqOf,
+  mergeHq,
+  ofCompany,
+  readHq,
+  resetCompany,
+} from './config'
 import { FACTS_SCRIPT, type Facts, NO_FACTS, parseFacts } from './facts'
 import { agentRows, handOfRow, handedRows, historyOf, idleOf, orcaAgentRows, verdictOf } from './handoff'
 import { arrivalHours, heat, results, updateLog } from './log'
@@ -18,6 +30,8 @@ const LAST = 'last'
 const LOG = 'log'
 const LOOKED = 'looked'
 const STAGES = 'stages'
+/** Plugin storage key of the company this Orca shows (a key of the companies list). */
+const ACTIVE = 'company'
 const REFRESH_MS = 60_000
 const EMPTY: Snapshot = { rows: [], at: 0, error: '', partial: [] }
 // The app's own environment has no login shell: Homebrew (node, gh, pnpm) must be on PATH.
@@ -56,6 +70,11 @@ const realRun: Run = (file, args, cwd, timeoutMs) =>
   })
 
 type Settings = {
+  /** The company's key ('' for the single-company settings) and its storage prefix ('' there too). */
+  key: string
+  prefix: string
+  /** The list's companies, for the switcher; empty with the single-company settings. */
+  companies: CompanyRef[]
   repo: string
   node: string
   board: string
@@ -64,8 +83,8 @@ type Settings = {
   notes: string
 }
 
-/** The ssh host's HQ config file, read by the account's own shell there. */
-const HQ_READ = 'cat "$HOME/.orca-hq/config.json"'
+/** The ssh host's HQ config file, read by the account's own shell there (where agent-kit orca install writes it). */
+const HQ_READ = 'cat "${ORCA_HQ_CONFIG:-${ORCA_HQ_DIR:-$HOME/.orca-hq}/config.json}"'
 /** The host's HQ config is read again after this long (a new field arrives within it, without a command). */
 const HQ_MAX_AGE = 5 * 60_000
 /** An unreachable host is tried again after this long; meanwhile the kept copy serves. */
@@ -123,7 +142,8 @@ const realNotes: Notes = async (dir) => {
 /**
  * Amber and blue of the theme agent-kit built on this Mac (`~/.orca-hq/theme/plugin/themes/*-dark.json` and
  * `*-light.json`, the chart tokens): Orca hands a frame its base colours but not these two. Null without a
- * built theme; the panel then keeps the kit's own defaults.
+ * built theme; the panel then keeps the kit's own defaults. The HQ config's `tones` (COMPANY.tones) come first:
+ * a theme from the catalog leaves no build here.
  */
 export type ReadTones = () => Promise<Tones | null>
 
@@ -146,14 +166,52 @@ const realTones: ReadTones = async () => {
   }
 }
 
+/** The repo a row belongs to: its own, else its board id's (`leverage/12`); '' when nothing says. */
+const repoOf = (r: { repo?: string; task?: string; id: string }): string =>
+  r.repo || /^([^/:#\s]+)\/\d+$/.exec(r.task || r.id)?.[1] || ''
+
+/** Is it the company's (its HQ config's `repos`)? A row that names no repo stays. */
+const mine = (r: { repo?: string; task?: string; id: string }): boolean => {
+  const repo = repoOf(r)
+  return !repo || ofCompany(repo)
+}
+
+/** The review list's note that a PR's file list was cut: a word on that row, never the panel's warning. */
+const CAPPED = /^([^#:\s]+)#(\d+): (only the first \d+ files were read)$/
+
+/**
+ * agent-kit's `errors` for this company: another company's repo is left out (an older agent-kit reads every
+ * repo the board knows), and a cut file list goes to its row as a quiet note (`notes`, by `repo#number`).
+ */
+export function companyErrors(errors: string[], repos: readonly string[] = COMPANY.repos): { partial: string[]; notes: Map<string, string> } {
+  const partial: string[] = []
+  const notes = new Map<string, string>()
+  for (const e of errors) {
+    const capped = CAPPED.exec(e)
+    const repo = capped?.[1] ?? /^([^#:\s]+)[#:]/.exec(e)?.[1] ?? ''
+    if (repo && !ofCompany(repo, repos)) continue
+    if (capped) notes.set(`${capped[1].toLowerCase()}#${capped[2]}`, capped[3])
+    else partial.push(e)
+  }
+  return { partial, notes }
+}
+
+/** The row's `repo#number` when it is (or carries) a GitHub PR: the key of a note above. */
+function prKeyOf(r: Row): string {
+  const url = r.github?.url || r.links.find((l) => /\/pull\/\d+/.test(l.url))?.url || ''
+  const n = /#(\d+)$/.exec(r.id)?.[1] || /\/pull\/(\d+)/.exec(url)?.[1] || ''
+  const repo = repoOf(r) || /github\.com\/[^/]+\/([^/]+)\/pull\//.exec(url)?.[1] || ''
+  return n && repo ? `${repo.toLowerCase()}#${n}` : ''
+}
+
 /** Local midnight before `at`, ms: "today" for the tasks handed back. */
 const startOfDay = (at: number) => new Date(at).setHours(0, 0, 0, 0)
 
 /** A decision memo is cut here: a request's answer holds 1 MiB for the whole list. */
 const MEMO_MAX = 16_000
 
-async function lastOf(orca: OrcaWorkerApi): Promise<Snapshot> {
-  const v = (await orca.storage.get(LAST)) as Snapshot | null
+async function lastOf(orca: OrcaWorkerApi, prefix = ''): Promise<Snapshot> {
+  const v = (await orca.storage.get(prefix + LAST)) as Snapshot | null
   return v && Array.isArray(v.rows) ? v : EMPTY
 }
 
@@ -188,51 +246,117 @@ export function activateWith(
   notes: Notes = realNotes,
   tones: ReadTones = realTones,
 ): void {
-  let reading: Promise<Snapshot> | null = null
-
   // The ssh host's HQ config: read over ssh at most every HQ_MAX_AGE, kept in plugin storage, and that kept
   // copy used while the host cannot be reached. A MacBook then needs no HQ config file of its own, and a field
   // the mini's `agent-kit orca install` adds (the ceo block) arrives by itself.
-  let hostMemo: { ssh: string; until: number; hq: Hq | null } | null = null
-  let hostReading: { ssh: string; p: Promise<Hq | null> } | null = null
-  const hostHq = (ssh: string): Promise<Hq | null> => {
-    if (hostMemo?.ssh === ssh && Date.now() < hostMemo.until) return Promise.resolve(hostMemo.hq)
-    if (hostReading?.ssh === ssh) return hostReading.p
+  // Each host is read and kept on its own (two companies on one MacBook: two minis).
+  const hostMemo = new Map<string, { until: number; hq: Hq | null }>()
+  const hostReading = new Map<string, Promise<Hq | null>>()
+  /** `store`: the plugin storage key of the kept copy (`hq`, or `<company>:hq` for a company of the list). */
+  const hostHq = (ssh: string, store: string): Promise<Hq | null> => {
+    const id = `${store}\n${ssh}`
+    const memo = hostMemo.get(id)
+    if (memo && Date.now() < memo.until) return Promise.resolve(memo.hq)
+    const running = hostReading.get(id)
+    if (running) return running
     const p: Promise<Hq | null> = (async () => {
       const read = await overSsh(localRun, ssh)('/bin/sh', ['-c', HQ_READ], '/', 20_000).then(hqOf, () => null)
       if (read) {
-        await Promise.resolve(orca.storage.set(HQ, { ssh, at: Date.now(), hq: read } as never)).catch(() => {})
-        hostMemo = { ssh, until: Date.now() + HQ_MAX_AGE, hq: read }
+        await Promise.resolve(orca.storage.set(store, { ssh, at: Date.now(), hq: read } as never)).catch(() => {})
+        hostMemo.set(id, { until: Date.now() + HQ_MAX_AGE, hq: read })
         return read
       }
-      const kept = (await orca.storage.get(HQ)) as { ssh?: string; hq?: Hq } | null
+      const kept = (await orca.storage.get(store)) as { ssh?: string; hq?: Hq } | null
       const hq = kept?.ssh === ssh && kept.hq && typeof kept.hq === 'object' ? kept.hq : null
-      hostMemo = { ssh, until: Date.now() + HQ_RETRY, hq }
+      hostMemo.set(id, { until: Date.now() + HQ_RETRY, hq })
       return hq
     })().finally(() => {
-      if (hostReading?.p === p) hostReading = null
+      if (hostReading.get(id) === p) hostReading.delete(id)
     })
-    hostReading = { ssh, p }
+    hostReading.set(id, p)
     return p
   }
 
+  /** The company this Orca shows, from plugin storage once, then kept here; '' until one is picked (the first). */
+  let picked: string | null = null
+  const pickedKey = async (): Promise<string> => {
+    if (picked === null) {
+      const v = await Promise.resolve(orca.storage.get(ACTIVE)).catch(() => null)
+      picked ??= typeof v === 'string' ? v : ''
+    }
+    return picked
+  }
+
   /**
-   * Where to run what. Neutral defaults, then this Mac's HQ config file, then the ssh host's (it wins:
-   * `mergeHq`), then the plugin settings, which win over both. The ssh host itself comes from the plugin
-   * setting or this Mac's file, never from the host. All of it is applied in one step, so a read that runs
-   * beside another never sees half of it.
+   * From the single-company settings to a companies list: the company of the host the panel read before (the
+   * kept `hq` copy names it) takes over its log, "last looked" mark, stages and last read, once and only while it
+   * has none of its own, so its Results lane does not start again from empty.
+   */
+  const carried = new Set<string>()
+  const carryOver = async (co: CompanyRef, prefix: string): Promise<void> => {
+    if (carried.has(co.key)) return
+    carried.add(co.key)
+    const bare = (v: string) => v.trim().replace(/^ssh:\/\//, '')
+    const kept = (await Promise.resolve(orca.storage.get(HQ)).catch(() => null)) as { ssh?: string } | null
+    if (!co.sshHost || typeof kept?.ssh !== 'string' || bare(kept.ssh) !== bare(co.sshHost)) return
+    if ((await orca.storage.get(prefix + LOG)) != null || (await orca.storage.get(prefix + LOOKED)) != null) return
+    for (const key of [LOG, LOOKED, STAGES, LAST]) {
+      const v = await orca.storage.get(key)
+      if (v != null) await orca.storage.set(prefix + key, v as never)
+    }
+  }
+
+  /**
+   * Where to run what, for the company this Orca shows.
+   *
+   * With a companies list (the `companies` setting, else the HQ file's `companies`): the picked company (else the
+   * first). Its values are the neutral ones plus its own HQ config only: the host's, read over ssh, when it has an
+   * sshHost, else this Mac's file. Its repoPath wins when the entry names one. No other company's value is left
+   * over, and the single-company path settings do not apply.
+   *
+   * Without one (a mini, or a MacBook paired with one mini): neutral defaults, then this Mac's HQ config file, then
+   * the ssh host's (it wins: `mergeHq`), then the plugin settings, which win over both. The ssh host itself comes
+   * from the plugin setting or this Mac's file, never from the host.
+   *
+   * All of it is applied in one step, so a read that runs beside another never sees half of it.
    */
   const settings = async (): Promise<Settings> => {
     const local = await readHq()
     const s = (await orca.settings.get()) as Record<string, unknown>
+    const fromSettings = companiesOf(s.companies)
+    const companies = fromSettings.length ? fromSettings : companiesOf(local?.companies)
+    if (companies.length) {
+      const want = await pickedKey()
+      const co = companies.find((c) => c.key === want) ?? companies[0]
+      const prefix = `${co.key}:`
+      await carryOver(co, prefix)
+      const hq = co.sshHost ? await hostHq(co.sshHost, `${prefix}${HQ}`) : local
+      resetCompany()
+      const { sshHost: _, ...own } = hq ?? {}
+      applyHq(own)
+      return {
+        key: co.key,
+        prefix,
+        companies,
+        repo: co.repoPath || COMPANY.defaults.repoPath,
+        node: COMPANY.defaults.nodePath,
+        board: COMPANY.defaults.boardPath,
+        ssh: co.sshHost,
+        orca: COMPANY.defaults.orcaPath,
+        notes: COMPANY.defaults.notesDir,
+      }
+    }
     const own = typeof s.sshHost === 'string' ? s.sshHost.trim() : ''
     const fromFile = typeof local?.sshHost === 'string' ? local.sshHost.trim() : ''
     const ssh = own || fromFile
-    const host = ssh ? await hostHq(ssh) : null
+    const host = ssh ? await hostHq(ssh, HQ) : null
     applyHq(mergeHq(local, host))
     const get = (key: string, fallback: string) =>
       typeof s[key] === 'string' && s[key] ? (s[key] as string) : fallback
     return {
+      key: '',
+      prefix: '',
+      companies: [],
       repo: get('repoPath', COMPANY.defaults.repoPath),
       node: get('nodePath', COMPANY.defaults.nodePath),
       board: get('boardPath', COMPANY.defaults.boardPath),
@@ -241,6 +365,13 @@ export function activateWith(
       notes: get('notesDir', COMPANY.defaults.notesDir),
     }
   }
+
+  /** The switcher's list and the shown company, on every snapshot the panel gets. */
+  const withCompany = (snap: Snapshot, s: Settings): Snapshot => ({
+    ...snap,
+    companies: s.companies.map((c) => ({ key: c.key, name: c.name })),
+    company: s.key,
+  })
 
   // With an ssh host set (the MacBook: the board, GitHub login and checkout live on the mini) every
   // command runs there over ssh; without one it runs here.
@@ -273,7 +404,16 @@ export function activateWith(
         // Each worktree's agents and their state. An Orca without it still lists the asks.
         cli(['worktree', 'ps'], 30_000).catch(() => ({ worktrees: [] })),
       ])
-      return { rows: orcaRows(wt.worktrees, repos.repos, memo, prs), ps: ps.worktrees, error: '' }
+      // Only the company's repos: an Orca host that also holds another company's worktrees shows none of them.
+      const theirs = (w: unknown) => {
+        const repo = String((w as { repo?: unknown } | null)?.repo ?? '')
+        return !repo || ofCompany(repo)
+      }
+      return {
+        rows: orcaRows(wt.worktrees, repos.repos, memo, prs).filter(mine),
+        ps: Array.isArray(ps.worktrees) ? ps.worktrees.filter(theirs) : ps.worktrees,
+        error: '',
+      }
     } catch (e) {
       return { rows: [], ps: [], error: `Orca tasks: ${e instanceof Error ? e.message : String(e)}` }
     }
@@ -329,15 +469,17 @@ export function activateWith(
   }
 
   /** The status bar item: how many things wait for him, so he sees it without opening the panel. */
-  const showCount = (snap: Snapshot) => {
+  const showCount = (snap: Snapshot, s: Settings) => {
     if (!snap.at) return
     const rows = inScope(snap.rows, false)
     const n = rows.length
     const act = rows.filter((r) => r.group !== 'do').length
+    // With two companies the count is the shown one's, so it says whose.
+    const name = s.companies.length > 1 ? `${s.companies.find((c) => c.key === s.key)?.name ?? ''}: ` : ''
     void Promise.resolve(
       orca.statusBar?.update({
         id: 'waiting',
-        text: n ? `${n} waiting for you` : 'Nothing waits',
+        text: `${name}${n ? `${n} waiting for you` : 'Nothing waits'}`,
         tone: act ? 'danger' : n ? 'warning' : 'success',
         tooltip: n
           ? `${act} to decide or approve, ${n - act} to do. Press to open the right sidebar.`
@@ -347,27 +489,27 @@ export function activateWith(
   }
 
   /** His 'last looked' mark and what closed since: the Results lane, plus the arrival hours. */
-  const lookedOf = async (log: LogEntry[]): Promise<Pick<Snapshot, 'looked' | 'results' | 'hours' | 'heat'>> => {
+  const lookedOf = async (log: LogEntry[], prefix: string): Promise<Pick<Snapshot, 'looked' | 'results' | 'hours' | 'heat'>> => {
     // First run: the mark starts now, so the lane is not filled with history.
-    let looked = (await orca.storage.get(LOOKED)) as number | null
+    let looked = (await orca.storage.get(prefix + LOOKED)) as number | null
     if (typeof looked !== 'number') {
       looked = Date.now()
-      await orca.storage.set(LOOKED, looked as never)
+      await orca.storage.set(prefix + LOOKED, looked as never)
     }
     return { looked, results: results(log, looked).slice(0, 50), hours: arrivalHours(log), heat: heat(log, Date.now()) }
   }
 
   /** Each product's stage, from the loop; read at most hourly, the last good answer when it fails. */
   const stagesRead = async (partial: string[]): Promise<ProductStage[]> => {
-    await settings()
+    const { prefix } = await settings()
     if (!COMPANY.stages.command.length) return []
-    const cached = (await orca.storage.get(STAGES)) as { at: number; stages: ProductStage[] } | null
+    const cached = (await orca.storage.get(prefix + STAGES)) as { at: number; stages: ProductStage[] } | null
     if (cached && Date.now() - cached.at < COMPANY.stages.maxAgeMs) return cached.stages
     try {
       const { repo, node } = await settings()
       const [script, ...rest] = COMPANY.stages.command
       const stages = stagesOf(JSON.parse(await run(node, [join(repo, script), ...rest], repo, 60_000)))
-      await orca.storage.set(STAGES, { at: Date.now(), stages } as never)
+      await orca.storage.set(prefix + STAGES, { at: Date.now(), stages } as never)
       return stages
     } catch (e) {
       partial.push(`stages: ${e instanceof Error ? e.message : String(e)}`)
@@ -375,27 +517,47 @@ export function activateWith(
     }
   }
 
-  const read = (): Promise<Snapshot> => {
-    // One read at a time: a second panel or a refresh press joins the running one.
-    reading ??= (async () => {
+  /** A read of a company that is no longer the one shown: it is dropped, nothing of it is kept or posted. */
+  class Switched extends Error {}
+
+  // One read at a time per company: a second panel or a refresh press joins the running one.
+  const reading = new Map<string, Promise<Snapshot>>()
+  const read = async (): Promise<Snapshot> => {
+    const s0 = await settings()
+    const running = reading.get(s0.key)
+    if (running) return running
+    const p = (async () => {
+      const { key, prefix } = s0
+      /** Still the company shown? Else this read stops here (its values may be the other company's now). */
+      const same = async () => {
+        if ((await settings()).key !== key) throw new Switched()
+      }
       let snap: Snapshot
       try {
-        const data = JSON.parse(await kit(['list', '--json'], 90_000))
-        const listed = toRows(data)
+        // The company's repos only: GitHub is asked about no other company's PRs (agent-kit review list --repos).
+        const scope = COMPANY.repos.length ? ['--repos', COMPANY.repos.join(',')] : []
+        const data = JSON.parse(await kit(['list', '--json', ...scope], 90_000))
+        await same()
+        const listed = toRows(data).filter(mine)
         const own = await orcaOf(listed.filter((r) => r.kind === 'pr'))
-        const partial = [...(own.error ? [own.error] : []), ...partialOf(data)]
+        await same()
+        const errs = companyErrors(partialOf(data))
+        const partial = [...(own.error ? [own.error] : []), ...errs.partial]
         // The board's own asks: a failure here is a partial read, not a failed one. A task the review list
         // holds as a spec, design or result stays its row; one it holds as "needs you" gets the board's row,
         // which knows whether an agent works on it and what its description asks.
         let board: Snapshot['rows'] = []
         let tasks: BoardTask[] = []
         try {
-          tasks = await boardList()
+          // One board can hold several companies' repos: only this company's tasks.
+          tasks = (await boardList()).filter((t) => mine({ id: String(t.id ?? '') }))
+          await same()
           board = boardRows(
             await boardTasks(tasks),
             new Set(listed.filter((r) => !TASK_KINDS.has(r.kind)).map((r) => r.task).filter(Boolean)),
           )
         } catch (e) {
+          if (e instanceof Switched) throw e
           partial.push(`work board: ${e instanceof Error ? e.message : String(e)}`)
         }
         // Who did what and when. Without it the rows still show, with no history and no agent times.
@@ -410,20 +572,24 @@ export function activateWith(
         const onBoard = new Set(board.map((r) => r.task))
         const reviewRows = listed.filter((r) => !(TASK_KINDS.has(r.kind) && onBoard.has(r.task)))
         const stages = await stagesRead(partial)
+        await same()
         const waiting = withStages(order([...own.rows, ...reviewRows, ...board]), stages)
         // A source that failed or answered in part may hide rows: nothing closes then.
         const complete = !partial.some((p) => !/^(stages|handoffs):/.test(p))
-        const log = updateLog(((await orca.storage.get(LOG)) as LogEntry[] | null) ?? [], waiting, Date.now(), complete)
-        await orca.storage.set(LOG, log as never)
+        const log = updateLog(((await orca.storage.get(prefix + LOG)) as LogEntry[] | null) ?? [], waiting, Date.now(), complete)
+        await same()
+        await orca.storage.set(prefix + LOG, log as never)
         const byId = new Map(tasks.map((t) => [t.id, t]))
         const rows = waiting.map((r) => {
           const t = r.task ? byId.get(r.task) : undefined
           const verdict = verdictOf(t?.review)
+          const note = r.note || errs.notes.get(prKeyOf(r))
           return {
             ...r,
             summary: r.summary.length > MEMO_MAX ? `${r.summary.slice(0, MEMO_MAX)}\n\n(cut: open its links for the rest)` : r.summary,
             hand: handOfRow(r),
             ...(verdict ? { verdict } : {}),
+            ...(note ? { note } : {}),
             history: historyOf(r.id, t ?? null, facts, log),
           }
         })
@@ -433,7 +599,10 @@ export function activateWith(
         const agents: AgentRow[] = [
           ...agentRows(tasks, facts, log, yours, Date.now()),
           ...orcaAgentRows(own.ps, paths, yours),
-        ]
+        ].filter(mine)
+        // The company's own amber and blue (its HQ config); else, with a single company or one on this Mac, the theme
+        // built here; else the kit's.
+        const tone = COMPANY.tones ?? (s0.companies.length && s0.ssh ? null : await tones())
         snap = {
           rows,
           at: Date.now(),
@@ -441,26 +610,30 @@ export function activateWith(
           partial,
           repos: COMPANY.repos,
           stages,
-          ...(await lookedOf(log)),
+          ...(await lookedOf(log, prefix)),
           agents,
-          handed: handedRows(tasks, facts, log, today),
+          handed: handedRows(tasks, facts, log, today).filter(mine),
           idle: idleOf(tasks, yours),
           // No HQ config: his marker says Y for "you".
           people: { owner: COMPANY.owner === 'the owner' ? '' : COMPANY.owner, ceo: COMPANY.ceo.name },
-          ...((await tones().then((t) => (t ? { tones: t } : {}))) as Partial<Snapshot>),
+          ...(tone ? { tones: tone } : {}),
         }
+        await same()
       } catch (e) {
-        const last = await lastOf(orca)
+        if (e instanceof Switched) return withCompany(await lastOf(orca, prefix), s0)
+        const last = await lastOf(orca, prefix)
         snap = { ...last, error: e instanceof Error ? e.message : String(e) }
       }
-      await orca.storage.set(LAST, snap as never)
+      snap = withCompany(snap, s0)
+      await orca.storage.set(prefix + LAST, snap as never)
       orca.panels.post('review.changed', { at: snap.at })
-      showCount(snap)
+      showCount(snap, s0)
       return snap
     })().finally(() => {
-      reading = null
+      if (reading.get(s0.key) === p) reading.delete(s0.key)
     })
-    return reading
+    reading.set(s0.key, p)
+    return p
   }
 
   // An approve can wait minutes for the board (agent-kit polls up to 4), longer than a panel
@@ -480,7 +653,7 @@ export function activateWith(
 
   // An Orca task: a fresh agent in its worktree gets the decision (the one that asked has ended its turn).
   async function toOrca(id: string, args: string[]): Promise<string> {
-    const row = (await lastOf(orca)).rows.find((r) => r.id === id)
+    const row = (await lastOf(orca, (await settings()).prefix)).rows.find((r) => r.id === id)
     if (!row) throw new Error('It left the list: Refresh.')
     const path = id.slice(ORCA_ID.length)
     const what = args[0] === 'back' ? 'back' : 'approve'
@@ -581,33 +754,50 @@ export function activateWith(
   orca.panels.handle('review.list', async ({ fresh }) => {
     // Cached rows answer at once; the read (GitHub, the board) runs behind them and arrives as
     // `review.changed`. Only a pressed Refresh waits for its answer.
-    const last = await lastOf(orca)
+    const s = await settings()
+    const last = withCompany(await lastOf(orca, s.prefix), s)
     if (fresh) return read()
     if (!last.at || Date.now() - last.at > REFRESH_MS) void read()
     return last
   })
 
+  // The switcher: another company of the list. Its last read answers at once (never a row of the one before);
+  // a new read follows and arrives as `review.changed`. Kept in plugin storage: this Orca opens on it next time.
+  orca.panels.handle('company.pick', async ({ key }) => {
+    const before = await settings()
+    if (before.companies.some((c) => c.key === key)) {
+      picked = key
+      await orca.storage.set(ACTIVE, key as never)
+    }
+    const s = await settings()
+    const last = withCompany(await lastOf(orca, s.prefix), s)
+    showCount(last, s)
+    if (!last.at || Date.now() - last.at > REFRESH_MS) void read()
+    return last
+  })
+
   if (poll) {
-    void lastOf(orca).then(showCount)
+    void settings().then(async (s) => showCount(await lastOf(orca, s.prefix), s))
     void read()
     const timer = setInterval(() => void read(), REFRESH_MS)
     ;(timer as { unref?: () => void }).unref?.()
   }
   orca.panels.handle('looked.mark', async () => {
+    const s = await settings()
     const looked = now().getTime()
-    await orca.storage.set(LOOKED, looked as never)
-    const last = await lastOf(orca)
-    const log = ((await orca.storage.get(LOG)) as LogEntry[] | null) ?? []
+    await orca.storage.set(s.prefix + LOOKED, looked as never)
+    const last = await lastOf(orca, s.prefix)
+    const log = ((await orca.storage.get(s.prefix + LOG)) as LogEntry[] | null) ?? []
     // Saved too: a plain review.list answers from LAST, which must not bring the old results back.
-    const next = { ...last, ...(await lookedOf(log)) }
-    await orca.storage.set(LAST, next as never)
+    const next = { ...last, ...(await lookedOf(log, s.prefix)) }
+    await orca.storage.set(s.prefix + LAST, next as never)
     orca.panels.post('review.changed', { at: next.at })
     return { looked }
   })
   orca.panels.handle('review.approve', async ({ id }) => {
     // agent-kit refuses a result whose PR still waits on GitHub; say so at once, with the order to follow.
     // This plugin never approves on GitHub itself: that is Christoph's own review, as him (agent-kit pr-review.mjs).
-    const gated = (await lastOf(orca)).rows.find((r) => r.id === id)?.github
+    const gated = (await lastOf(orca, (await settings()).prefix)).rows.find((r) => r.id === id)?.github
     if (gated)
       return {
         ok: false,

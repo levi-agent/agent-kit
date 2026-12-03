@@ -2,12 +2,14 @@
 /**
  * The Orca HQ of a repo, from the kit (docs/orca.md).
  *
- *   agent-kit orca install [--folder]   this Mac: HQ config, the plugins (from the kit's catalog, or --folder from
- *                                       the kit's folders), the repo's theme. Orca asks you to approve each code
+ *   agent-kit orca install [--folder]   this Mac: HQ config, the plugins and the repo's theme (from the kit's catalog,
+ *                                       or --folder from the kit's folders; a theme not in the catalog yet is built here). Orca asks you to approve each code
  *                                       plugin; this passes the fingerprint Orca printed for exactly that plugin.
  *   agent-kit orca update               rebuild the theme, rewrite the HQ config, update every installed plugin
  *   agent-kit orca init [--force]       write orca.yaml and the run rules (the epilogue) into the repo
- *   agent-kit orca theme [--out dir] [--check]   build the repo's theme plugin; --check only checks contrast
+ *   agent-kit orca theme [--out dir] [--check] [--publish <kit checkout>]   build the repo's theme plugin; --check only
+ *                                       checks contrast; --publish writes it into a kit checkout (orca/themes/<name>),
+ *                                       for a catalog release that keeps every Mac's copy current
  *   agent-kit orca config               print this Mac's HQ config
  *   agent-kit orca release [--check]    kit checkout, on main: add a catalog release for every new plugin version
  *   agent-kit orca ceo <up|send|reset|status|apply|jobs>   the CEO session in Orca (orca.ceo; src/lib/orca-ceo.mjs):
@@ -27,10 +29,10 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { addRelease, emptyCatalog } from './lib/orca-catalog.mjs'
-import { CATALOG, PLUGINS, PUBLISHER, epilogue, hqConfig, orcaOf, orcaYaml } from './lib/orca-hq.mjs'
+import { CATALOG, PLUGINS, PUBLISHER, epilogue, hqConfig, orcaOf, orcaYaml, themePlugin } from './lib/orca-hq.mjs'
 import * as ceoLib from './lib/orca-ceo.mjs'
 import { activeFile } from './lib/orca-ceo-active.mjs'
-import { approve, writeTheme } from './lib/orca-install.mjs'
+import { approve, publishTheme, writeTheme } from './lib/orca-install.mjs'
 import { buildTheme } from './lib/orca-theme.mjs'
 
 const ORCA = process.env.ORCA || '/Applications/Orca.app/Contents/Resources/bin/orca'
@@ -223,8 +225,31 @@ function writeHq() {
   return hq
 }
 
-function installTheme() {
-  if (!orca.theme) return
+/** Is this plugin installed in this Mac's Orca? */
+const installed = (key) => (orcaJson(['plugin', 'list']).json?.plugins ?? []).some((p) => p.pluginKey === key)
+
+/**
+ * The repo's theme. From the catalog (`biering.<name>-theme`): Orca keeps it current by itself, on every Mac.
+ * With --folder, or while the catalog has no release of it yet, built here from the repo's tokens.
+ * A theme from before (`local.<name>-theme`) stays until the person picked the catalog's in Appearance (Orca's
+ * CLI can neither pick one nor say which is picked); this prints the step that removes it then.
+ */
+function installTheme(folder) {
+  const tp = themePlugin(orca)
+  if (!tp) return
+  if (!folder) {
+    try {
+      approve(run, tp.catalogId, ['plugin', 'install', tp.catalogId])
+      console.log(`theme ${tp.catalogId}: from the catalog, kept current by Orca`)
+      if (installed(tp.localId))
+        console.log(
+          `theme: ${tp.localId} (built here before) is still installed. In Orca, Settings, Appearance, pick the ${orca.theme.name ?? orca.company} themes of ${tp.catalogId}; then remove the old one: orca plugin uninstall ${tp.localId}`,
+        )
+      return
+    } catch (e) {
+      console.log(`theme: ${tp.catalogId} is not in the catalog yet (${e.message.split('\n')[0]}); built here meanwhile. Publish it: agent-kit orca theme --publish <kit checkout>, then a release`)
+    }
+  }
   const t = writeTheme(kitRoot, join(hqDir, 'theme', 'plugin'), orca.theme, orca.company)
   console.log(`theme ${t.id}: ${t.pairs} contrast pairs hold`)
   approve(run, `${t.id}-theme`, ['plugin', 'install', t.dir])
@@ -262,7 +287,7 @@ try {
       needOrca()
       writeHq()
       installPlugins(flag('--folder'))
-      installTheme()
+      installTheme(flag('--folder'))
       if (ceo) {
         for (const l of ceoLib.apply(orcaJson, ceo, ceo.repo)) console.log(l)
         ceoJobs('install', 'reset')
@@ -273,7 +298,10 @@ try {
     case 'update': {
       needOrca()
       writeHq()
-      installTheme()
+      // A catalog theme is updated with the other plugins; one built here is built again (or replaced by the
+      // catalog's once it has a release).
+      const tp = themePlugin(orca)
+      if (tp && !installed(tp.catalogId)) installTheme(false)
       approve(run, 'plugins', ['plugin', 'update']) // asks again when an update changes what a plugin may do
       break
     }
@@ -302,6 +330,17 @@ try {
         console.log(`${b.pairs.length} contrast pairs checked, ${b.failures.length ? 'FAILED' : 'all pass'}`)
         process.exit(b.failures.length ? 1 : 0)
       }
+      if (flag('--publish')) {
+        const kit = resolve(value('--publish') ?? '')
+        if (!existsSync(join(kit, 'orca-catalog.json'))) throw new Error('theme --publish <the kit checkout>: a folder with orca-catalog.json')
+        const p = publishTheme(kitRoot, kit, orca.theme, orca.company)
+        console.log(
+          p.changed
+            ? `wrote ${p.dir} (${p.id}-theme ${p.version}). In the kit: a PR with it, merge, then agent-kit orca release`
+            : `${p.dir}: ${p.id}-theme ${p.version} is current`,
+        )
+        break
+      }
       const t = writeTheme(kitRoot, value('--out') ?? join(hqDir, 'theme', 'plugin'), orca.theme, orca.company)
       console.log(`wrote ${t.dir} (${t.pairs} contrast pairs hold)`)
       break
@@ -320,8 +359,11 @@ try {
       let catalog = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : emptyCatalog()
       let changed = false
       const missing = []
-      for (const dir of readdirSync(join(root, 'orca/plugins')).sort()) {
-        const path = join(root, 'orca/plugins', dir)
+      // The kit's plugins, and each company's published theme (orca/themes, agent-kit orca theme --publish).
+      const folders = ['orca/plugins', 'orca/themes'].flatMap((d) =>
+        existsSync(join(root, d)) ? readdirSync(join(root, d)).sort().map((dir) => ({ dir, path: join(root, d, dir) })) : [],
+      )
+      for (const { dir, path } of folders) {
         if (!existsSync(join(path, 'orca-plugin.json'))) continue
         const manifest = JSON.parse(readFileSync(join(path, 'orca-plugin.json'), 'utf8'))
         const { entry, sourcePath } = JSON.parse(
@@ -348,7 +390,7 @@ try {
       break
     }
     default:
-      console.error('agent-kit orca <install [--folder]|update|init [--force]|theme [--out dir] [--check]|config|ceo …|release [--check]>')
+      console.error('agent-kit orca <install [--folder]|update|init [--force]|theme [--out dir] [--check] [--publish <kit>]|config|ceo …|release [--check]>')
       process.exit(cmd ? 1 : 0)
   }
 } catch (e) {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -85,7 +85,8 @@ test('install writes the HQ config and theme and drives the Orca CLI in order', 
   // The first install of a code plugin asks for approval; the second call carries the fingerprint.
   writeFileSync(
     fake,
-    `#!/bin/sh\necho "$@" >> ${log}\ncase "$*" in *--approve*) exit 0;; *"plugin install biering."*) echo '{"error":{"data":{"approvalFingerprint":"fp-1"}}}'; exit 3;; esac\nexit 0\n`,
+    // A theme (content only) installs without approval; the catalog may not have a release of it yet.
+    `#!/bin/sh\necho "$@" >> ${log}\ncase "$*" in *--approve*) exit 0;; *"plugin install biering.acme-theme"*) [ -n "$THEME_RELEASED" ] && exit 0; echo '{"error":{"message":"not in any catalog"}}'; exit 1;; *"plugin install biering."*) echo '{"error":{"data":{"approvalFingerprint":"fp-1"}}}'; exit 3;; *"plugin list"*) echo '{"result":{"plugins":[{"pluginKey":"local.acme-theme"}]}}';; esac\nexit 0\n`,
   )
   chmodSync(fake, 0o755)
   const env = { ...process.env, AGENT_KIT_ROOT: repo, ORCA: fake, ORCA_HQ_DIR: join(dir, 'hq'), HOME: dir }
@@ -94,16 +95,31 @@ test('install writes the HQ config and theme and drives the Orca CLI in order', 
   const hq = JSON.parse(readFileSync(join(dir, 'hq/config.json'), 'utf8'))
   assert.equal(hq.company, 'Acme')
   assert.deepEqual(hq.hindsight, { banks: ['acme'] })
+  // The theme's amber and blue, for Human in the loop here and on a MacBook (over ssh).
+  assert.deepEqual(hq.tones, { dark: { warn: '#eacc56', blue: '#6db0f4' }, light: { warn: '#7a5800', blue: '#1d5fa8' } })
   const calls = readFileSync(log, 'utf8').trim().split('\n')
   assert.ok(calls[0].startsWith('plugin catalog add biering/agent-kit'))
   assert.ok(calls.some((c) => c.startsWith('plugin install biering.human-in-the-loop --approve fp-1')))
   assert.ok(calls.some((c) => c.startsWith('plugin install biering.hindsight-graph --approve fp-1')))
+  // No catalog release of the theme yet: it is asked for, then built here.
+  assert.ok(calls.some((c) => c.startsWith('plugin install biering.acme-theme')))
   assert.ok(calls.some((c) => c.includes('plugin install') && c.includes('hq/theme/plugin')))
   assert.ok(calls.at(-1).startsWith('plugin list'))
+  // With a release, the catalog's theme: nothing is built here, and the old build's removal is left to the person.
+  writeFileSync(log, '')
+  const out = execFileSync('node', [kit, 'orca', 'install'], { env: { ...env, THEME_RELEASED: '1' }, encoding: 'utf8' })
+  const again = readFileSync(log, 'utf8')
+  assert.match(again, /plugin install biering\.acme-theme/)
+  assert.equal(/hq\/theme\/plugin/.test(again), false)
+  assert.equal(/uninstall local\.acme-theme/.test(again), false)
+  assert.match(out, /pick the Acme themes of biering\.acme-theme; then remove the old one: orca plugin uninstall local\.acme-theme/)
   // a folder install uses the kit's own folders
   writeFileSync(log, '')
   execFileSync('node', [kit, 'orca', 'install', '--folder'], { env })
-  assert.match(readFileSync(log, 'utf8'), /plugin install .*orca\/plugins\/human-in-the-loop/)
+  const folder = readFileSync(log, 'utf8')
+  assert.match(folder, /plugin install .*orca\/plugins\/human-in-the-loop/)
+  assert.match(folder, /plugin install .*hq\/theme\/plugin/)
+  assert.equal(/biering\.acme-theme/.test(folder), false)
 })
 
 test('the example orca block in docs/orca.md builds a theme that passes the contrast gate', async () => {
@@ -143,4 +159,56 @@ test('release runs from the kit checkout without a repo config and adds a releas
   assert.equal(cat.plugins[0].id, 'biering.p')
   assert.equal(cat.plugins[0].releases[0].commit, sha)
   execFileSync('node', [cli, 'orca', 'release', '--check'], { env, stdio: 'pipe' })
+})
+
+test("a company's theme is published into the kit and released like the plugins: biering.<name>-theme", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'theme-rel-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const here = new URL('..', import.meta.url).pathname
+  const kit = join(dir, 'kit')
+  mkdirSync(join(kit, 'orca/plugins/p'), { recursive: true })
+  for (const d of ['bin', 'src', 'orca/theme']) execFileSync('cp', ['-R', join(here, d), join(kit, d)])
+  writeFileSync(join(kit, 'orca/plugins/p/orca-plugin.json'), JSON.stringify({ id: 'p', version: '1.0.0', description: 'P.' }))
+  writeFileSync(join(kit, 'orca-catalog.json'), `${JSON.stringify({ catalogVersion: 2, name: 'x', owner: 'biering', plugins: [] })}\n`)
+  // The company's repo: only its tokens. The kit checkout gets the built theme.
+  const repo = join(dir, 'repo')
+  mkdirSync(repo)
+  execFileSync('git', ['init', '-q', repo])
+  const config = (accent) =>
+    writeFileSync(join(repo, 'agent-kit.config.json'), JSON.stringify({ name: 'acme', orca: { theme: { name: 'Acme', dark: { accent } } } }))
+  config('#7aa2ff')
+  const env = { ...process.env, AGENT_KIT_ROOT: repo, HOME: dir }
+  const publish = () => execFileSync('node', [join(here, 'bin/agent-kit.mjs'), 'orca', 'theme', '--publish', kit], { env, encoding: 'utf8' })
+  assert.match(publish(), /acme-theme 1\.0\.0\)\. In the kit: a PR with it/)
+  const manifest = () => JSON.parse(readFileSync(join(kit, 'orca/themes/acme/orca-plugin.json'), 'utf8'))
+  assert.equal(manifest().id, 'acme-theme')
+  assert.equal(manifest().version, '1.0.0')
+  assert.ok(existsSync(join(kit, 'orca/themes/acme/themes/acme-dark.json')))
+  assert.ok(existsSync(join(kit, 'orca/themes/acme/fonts')))
+  // Nothing changed: the same version (a release is never rebuilt). A new colour: one patch up.
+  assert.match(publish(), /acme-theme 1\.0\.0 is current/)
+  config('#8ab0ff')
+  assert.match(publish(), /acme-theme 1\.0\.1\)\./)
+  assert.equal(JSON.parse(readFileSync(join(kit, 'orca/themes/acme/themes/acme-dark.json'), 'utf8')).tokens['--primary'], '#8ab0ff')
+  assert.throws(() => execFileSync('node', [join(here, 'bin/agent-kit.mjs'), 'orca', 'theme', '--publish', dir], { env, stdio: 'pipe' }), (e) => /a folder with orca-catalog\.json/.test(String(e.stderr)))
+
+  // The kit's release takes orca/themes beside orca/plugins.
+  const git = (...a) => execFileSync('git', ['-C', kit, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' })
+  git('init', '-q')
+  git('add', '-A')
+  git('commit', '-q', '-m', 'x')
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+  const sha = git('rev-parse', 'HEAD').trim()
+  const fake = join(dir, 'orca')
+  writeFileSync(
+    fake,
+    `#!/bin/sh\ncase "$2" in release-entry) case "$3" in */themes/*) echo '{"result":{"sourcePath":"orca/themes/acme","entry":{"version":"1.0.1","commit":"${sha}","contentHash":"t"}}}';; *) echo '{"result":{"sourcePath":"orca/plugins/p","entry":{"version":"1.0.0","commit":"${sha}","contentHash":"h"}}}';; esac;; esac\nexit 0\n`,
+  )
+  chmodSync(fake, 0o755)
+  execFileSync('node', [join(kit, 'bin/agent-kit.mjs'), 'orca', 'release'], { env: { ...process.env, ORCA: fake }, stdio: 'pipe' })
+  const cat = JSON.parse(readFileSync(join(kit, 'orca-catalog.json'), 'utf8'))
+  const theme = cat.plugins.find((p) => p.id === 'biering.acme-theme')
+  assert.deepEqual(theme.source, { kind: 'git', url: 'https://github.com/biering/agent-kit.git', ref: 'main', path: 'orca/themes/acme' })
+  assert.equal(theme.releases[0].version, '1.0.1')
+  assert.ok(cat.plugins.some((p) => p.id === 'biering.p'))
 })

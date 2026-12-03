@@ -362,6 +362,34 @@ describe('agent-kit review with a spec and a result (the CLI against a fake boar
     assert.deepEqual(result.links.map((l) => l.type), ['video', 'image', 'image', 'pr'])
   })
 
+  it('list --repos: GitHub is asked about those repos only (a company\'s), --all about every repo the board knows', (t) => {
+    const { dir, run } = setup(t)
+    // Two repos on the board, of two companies; gh logs what it is asked and finds no PR.
+    const repos = {}
+    for (const name of ['web', 'leverage']) {
+      const root = join(dir, 'repos', name)
+      mkdirSync(root, { recursive: true })
+      spawnSync('git', ['init', '-q', root])
+      spawnSync('git', ['-C', root, 'remote', 'add', 'origin', `https://github.com/acme/${name}.git`])
+      repos[name] = root
+    }
+    writeFileSync(join(dir, 'data', 'repos.json'), JSON.stringify(repos))
+    writeFileSync(join(dir, 'bin', 'gh'), `#!/usr/bin/env bash\necho "$*" >> "${dir}/gh.log"\necho '[]'\n`)
+    chmodSync(join(dir, 'bin', 'gh'), 0o755)
+    const asked = () => {
+      const log = existsSync(join(dir, 'gh.log')) ? readFileSync(join(dir, 'gh.log'), 'utf8') : ''
+      rmSync(join(dir, 'gh.log'), { force: true })
+      return [...new Set([...log.matchAll(/-R (\S+)/g)].map((m) => m[1]))].sort()
+    }
+    const one = run('list', '--json', '--repos', 'web')
+    assert.equal(one.status, 0, one.stderr)
+    assert.deepEqual(asked(), ['acme/web'])
+    assert.deepEqual(JSON.parse(one.stdout).repos, ['web'])
+    const all = run('list', '--json', '--all')
+    assert.equal(all.status, 0, all.stderr)
+    assert.deepEqual(asked(), ['acme/leverage', 'acme/web'])
+  })
+
   it('the text list says kind, product, age and the one line', (t) => {
     const { run } = setup(t)
     const r = run('list')

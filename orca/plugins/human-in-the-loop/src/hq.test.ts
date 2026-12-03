@@ -30,6 +30,9 @@ const MINI = {
 
 type Call = { host: string; cmd: string }
 
+/** The command that reads a host's HQ config (where agent-kit orca install writes it, or ORCA_HQ_CONFIG there). */
+const HQ_CMD = /\.orca-hq\}?\/config\.json/
+
 /** The mini over ssh: answers its HQ config (or is away) and an empty board; records every command. */
 function mini(calls: Call[], state: { up: boolean; hq: object }): Run {
   return async (file, args) => {
@@ -38,7 +41,7 @@ function mini(calls: Call[], state: { up: boolean; hq: object }): Run {
     const cmd = args[args.length - 1]
     calls.push({ host, cmd })
     if (!state.up) throw new Error('ssh: connect to host mini port 22: Operation timed out')
-    if (cmd.includes('.orca-hq/config.json')) return JSON.stringify(state.hq)
+    if (HQ_CMD.test(cmd)) return JSON.stringify(state.hq)
     if (cmd.includes("/orca' ")) return JSON.stringify({ ok: true, result: { worktrees: [], repos: [] } })
     if (cmd.includes("' '-e' '")) return JSON.stringify({ v: 1, tasks: [], inbox: [] })
     if (cmd.includes('herdr-projects')) return '[]'
@@ -53,7 +56,7 @@ const mount = (run: Run, host: ReturnType<typeof mockHost>) =>
     { host },
   )
 
-const hqReads = (calls: Call[]) => calls.filter((c) => c.cmd.includes('.orca-hq/config.json'))
+const hqReads = (calls: Call[]) => calls.filter((c) => HQ_CMD.test(c.cmd))
 const listOn = (calls: Call[]) => calls.find((c) => c.cmd.includes("'review' 'list'"))?.cmd ?? ''
 const boardOn = (calls: Call[]) => calls.find((c) => c.cmd.includes("herdr-projects' 'list'"))?.cmd ?? ''
 
@@ -69,7 +72,7 @@ test('no HQ config file on this Mac, only sshHost in the settings: the panel rea
     // The host's config, read the way the review list runs: the non-login shell gets Homebrew on PATH.
     const read = hqReads(calls)[0]
     assert.equal(read.host, 'lucy@mini')
-    assert.match(read.cmd, /^PATH='\/opt\/homebrew\/bin:.*cd '\/' && '\/bin\/sh' '-c' 'cat "\$HOME\/\.orca-hq\/config\.json"'$/)
+    assert.match(read.cmd, /^PATH='\/opt\/homebrew\/bin:.*cd '\/' && '\/bin\/sh' '-c' 'cat "\$\{ORCA_HQ_CONFIG:-\$\{ORCA_HQ_DIR:-\$HOME\/\.orca-hq\}\/config\.json\}"'$/)
     // Its paths are the ones the commands run with, and its ceo block names the CEO.
     assert.match(listOn(calls), /cd '\/Users\/lucy\/maelstrom' && '\/opt\/homebrew\/bin\/node' '\/Users\/lucy\/maelstrom\/vendor\/agent-kit/)
     assert.match(boardOn(calls), /'\/Users\/lucy\/board\/bin\/herdr-projects' 'list'/)

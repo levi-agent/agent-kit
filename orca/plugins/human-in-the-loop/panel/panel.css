@@ -1,25 +1,26 @@
 /* Human in the loop: the handoff list, KIT-31's variant C. The colours are Orca's own: a frame gets the
    active theme as --orca-* variables (and a light or dark class on <html>), so light and dark follow Orca
    and the company's theme. Amber and blue are not among them: frame.ts sets the four --hh-* values from the
-   theme agent-kit built on this Mac, and the values here are the kit's theme defaults. */
+   company's theme (its HQ config's tones, read over ssh on a MacBook). Every value here is the kit's neutral
+   theme default, never a company's. */
 :root {
   --hh-warn-d: #eacc56;
   --hh-blue-d: #6db0f4;
   --hh-warn-l: #7a5800;
   --hh-blue-l: #1d5fa8;
 }
-html, body { margin: 0; background: var(--orca-background, #0b0f0a); }
+html, body { margin: 0; background: var(--orca-background, #0f1115); }
 .hh {
-  --bg: var(--orca-background, #0b0f0a);
-  --card: var(--orca-card, #10150f);
-  --pop: var(--orca-popover, #141a13);
-  --fg: var(--orca-foreground, #eef3ea);
-  --mut: var(--orca-muted-foreground, #a3ae9f);
-  --line: var(--orca-border, #253024);
-  --input: var(--orca-input, #344233);
-  --sec: var(--orca-secondary, #1a2219);
-  --pri: var(--orca-primary, #75df8f);
-  --pri-fg: var(--orca-primary-foreground, #07150a);
+  --bg: var(--orca-background, #0f1115);
+  --card: var(--orca-card, #151821);
+  --pop: var(--orca-popover, #1a1e29);
+  --fg: var(--orca-foreground, #f1f3f8);
+  --mut: var(--orca-muted-foreground, #a4abbd);
+  --line: var(--orca-border, #2b3142);
+  --input: var(--orca-input, #3a4157);
+  --sec: var(--orca-secondary, #222737);
+  --pri: var(--orca-primary, #7aa2ff);
+  --pri-fg: var(--orca-primary-foreground, #08101f);
   --act: color-mix(in srgb, var(--pri) 13%, var(--bg));
   --red: var(--orca-destructive, #f07067);
   --warn: var(--hh-warn-d);
@@ -63,6 +64,11 @@ html.light .hh {
 .hh-kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 4px; border: 1px solid var(--input); background: var(--card); color: var(--fg); font-family: var(--mono); font-size: 10.5px; font-weight: 500; line-height: 1; }
 .hh-btn.pri .hh-kbd { background: transparent; border-color: color-mix(in srgb, var(--pri-fg) 45%, transparent); color: var(--pri-fg); }
 
+/* company switcher (two companies or more): one at a time */
+.hh-cos { display: flex; gap: 2px; margin: 0 16px 8px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; width: fit-content; max-width: calc(100% - 32px); overflow-x: auto; }
+.hh-co { height: 24px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--mut); font-size: 12px; font-weight: 550; white-space: nowrap; }
+.hh-co.sel { background: var(--card); color: var(--fg); box-shadow: 0 0 0 1px var(--line); }
+
 /* saved views */
 .hh-tabs { display: flex; gap: 2px; padding: 0 10px; border-bottom: 1px solid var(--line); }
 .hh-tab { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 9px; border: 0; background: none; color: var(--mut); font-size: 12.5px; font-weight: 550; white-space: nowrap; }
@@ -100,6 +106,7 @@ html.light .hh {
   .hh-row:hover { background: var(--sec); }
   .hh-row.cur:hover { background: var(--act); }
   .hh-btn:hover { background: var(--sec); }
+  .hh-co:hover { color: var(--fg); }
   .hh-btn.pri:hover { background: var(--pri); filter: brightness(1.06); }
   .hh-tab:hover { color: var(--fg); }
 }
@@ -236,6 +243,7 @@ html.light .hh {
 .hh-fact .hh-i { width: 13px; height: 13px; margin-top: 2px; }
 .hh-fact.u { color: var(--pri); }
 .hh-fact.warn { color: var(--warn); }
+.hh-fact.quiet { color: var(--mut); font-size: 11.5px; }
 .hh-d-cols { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 32px; align-items: start; }
 .hh-d-main, .hh-d-rail { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .hh .hh-h4 { font-size: 11px; font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase; color: var(--mut); margin-bottom: 6px; }
