@@ -6,9 +6,11 @@ import { appendFile, readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { ORCA_ID, orcaPrompt, orcaRows } from './orca-rows'
-import { COMPANY, loadCompany } from './config'
+import { COMPANY, hqConfigPath, loadCompany } from './config'
+import { FACTS_SCRIPT, type Facts, NO_FACTS, parseFacts } from './facts'
+import { agentRows, handOfRow, handedRows, historyOf, idleOf, orcaAgentRows, verdictOf } from './handoff'
 import { arrivalHours, heat, results, updateLog } from './log'
-import type { ActionResult, LogEntry, ProductStage, Row, Snapshot } from './protocol'
+import type { ActionResult, AgentRow, LogEntry, ProductStage, Row, Snapshot, Tones } from './protocol'
 import { type BoardTask, TASK_KINDS, boardRows, inScope, order, partialOf, toRows } from './rows'
 import { stagesOf, withStages } from './stages'
 
@@ -99,6 +101,38 @@ const realNotes: Notes = async (dir) => {
   return out
 }
 
+/**
+ * Amber and blue of the theme agent-kit built on this Mac (`~/.orca-hq/theme/plugin/themes/*-dark.json` and
+ * `*-light.json`, the chart tokens): Orca hands a frame its base colours but not these two. Null without a
+ * built theme; the panel then keeps the kit's own defaults.
+ */
+export type ReadTones = () => Promise<Tones | null>
+
+const realTones: ReadTones = async () => {
+  const dir = join(hqConfigPath().replace(/\/[^/]*$/, ''), 'theme/plugin/themes')
+  const hex = (v: unknown) => (typeof v === 'string' && /^#[0-9a-f]{3,8}$/i.test(v) ? v : '')
+  const of = async (mode: 'dark' | 'light') => {
+    const file = (await readdir(dir)).find((n) => n.endsWith(`-${mode}.json`))
+    if (!file) return null
+    const tokens = JSON.parse(await readFile(join(dir, file), 'utf8'))?.tokens ?? {}
+    const warn = hex(tokens['--chart-3'])
+    const blue = hex(tokens['--chart-2'])
+    return warn && blue ? { warn, blue } : null
+  }
+  try {
+    const [dark, light] = [await of('dark'), await of('light')]
+    return dark && light ? { dark, light } : null
+  } catch {
+    return null
+  }
+}
+
+/** Local midnight before `at`, ms: "today" for the tasks handed back. */
+const startOfDay = (at: number) => new Date(at).setHours(0, 0, 0, 0)
+
+/** A decision memo is cut here: a request's answer holds 1 MiB for the whole list. */
+const MEMO_MAX = 16_000
+
 async function lastOf(orca: OrcaWorkerApi): Promise<Snapshot> {
   const v = (await orca.storage.get(LAST)) as Snapshot | null
   return v && Array.isArray(v.rows) ? v : EMPTY
@@ -133,6 +167,7 @@ export function activateWith(
   now: () => Date = () => new Date(),
   poll = false,
   notes: Notes = realNotes,
+  tones: ReadTones = realTones,
 ): void {
   let reading: Promise<Snapshot> | null = null
 
@@ -175,17 +210,19 @@ export function activateWith(
   }
 
   // Orca's tasks that ask for him. A failure here says so but keeps the other rows.
-  const orcaOf = async (prs: Row[]): Promise<{ rows: Row[]; error: string }> => {
+  const orcaOf = async (prs: Row[]): Promise<{ rows: Row[]; ps: unknown; error: string }> => {
     try {
       const s = await settingsOf(orca)
-      const [wt, repos, memo] = await Promise.all([
+      const [wt, repos, memo, ps] = await Promise.all([
         cli(['worktree', 'list'], 30_000),
         cli(['repo', 'list'], 30_000),
         notes(s.notes),
+        // Each worktree's agents and their state. An Orca without it still lists the asks.
+        cli(['worktree', 'ps'], 30_000).catch(() => ({ worktrees: [] })),
       ])
-      return { rows: orcaRows(wt.worktrees, repos.repos, memo, prs), error: '' }
+      return { rows: orcaRows(wt.worktrees, repos.repos, memo, prs), ps: ps.worktrees, error: '' }
     } catch (e) {
-      return { rows: [], error: `Orca tasks: ${e instanceof Error ? e.message : String(e)}` }
+      return { rows: [], ps: [], error: `Orca tasks: ${e instanceof Error ? e.message : String(e)}` }
     }
   }
 
@@ -199,13 +236,25 @@ export function activateWith(
     )
   }
 
-  /** Open You: tasks and agent asks from the board's CLI, each with its description from task.json. */
-  const boardTasks = async (): Promise<BoardTask[]> => {
+  /** Every task on the board, as its CLI lists them. */
+  const boardList = async (): Promise<BoardTask[]> => {
     const { board } = await settingsOf(orca)
     const list = JSON.parse(
       await run(`${board}/bin/herdr-projects`, ['list', '--json'], board, 30_000),
     )
-    const open = (Array.isArray(list) ? (list as BoardTask[]) : []).filter(
+    return Array.isArray(list) ? (list as BoardTask[]) : []
+  }
+
+  /** The board's record of each open task and of those done today (facts.ts), in one run on the host. */
+  const boardFacts = async (since: number): Promise<Facts> => {
+    const { board, node } = await settingsOf(orca)
+    return parseFacts(await run(node, ['-e', FACTS_SCRIPT, board, String(since)], board, 30_000))
+  }
+
+  /** Open You: tasks and agent asks, each with its description from task.json. */
+  const boardTasks = async (list: BoardTask[]): Promise<BoardTask[]> => {
+    const { board } = await settingsOf(orca)
+    const open = list.filter(
       (t) =>
         t.state !== 'done' &&
         t.stage !== 'done' &&
@@ -286,29 +335,73 @@ export function activateWith(
         // holds as a spec, design or result stays its row; one it holds as "needs you" gets the board's row,
         // which knows whether an agent works on it and what its description asks.
         let board: Snapshot['rows'] = []
+        let tasks: BoardTask[] = []
         try {
+          tasks = await boardList()
           board = boardRows(
-            await boardTasks(),
+            await boardTasks(tasks),
             new Set(listed.filter((r) => !TASK_KINDS.has(r.kind)).map((r) => r.task).filter(Boolean)),
           )
         } catch (e) {
           partial.push(`work board: ${e instanceof Error ? e.message : String(e)}`)
         }
+        // Who did what and when. Without it the rows still show, with no history and no agent times.
+        const today = startOfDay(Date.now())
+        let facts: Facts = NO_FACTS
+        if (tasks.length)
+          try {
+            facts = await boardFacts(today)
+          } catch (e) {
+            partial.push(`handoffs: ${e instanceof Error ? e.message : String(e)}`)
+          }
         const onBoard = new Set(board.map((r) => r.task))
         const reviewRows = listed.filter((r) => !(TASK_KINDS.has(r.kind) && onBoard.has(r.task)))
         const stages = await stagesRead(partial)
-        const rows = withStages(order([...own.rows, ...reviewRows, ...board]), stages)
+        const waiting = withStages(order([...own.rows, ...reviewRows, ...board]), stages)
         // A source that failed or answered in part may hide rows: nothing closes then.
-        const complete = !partial.some((p) => !p.startsWith('stages:'))
-        const log = updateLog(((await orca.storage.get(LOG)) as LogEntry[] | null) ?? [], rows, Date.now(), complete)
+        const complete = !partial.some((p) => !/^(stages|handoffs):/.test(p))
+        const log = updateLog(((await orca.storage.get(LOG)) as LogEntry[] | null) ?? [], waiting, Date.now(), complete)
         await orca.storage.set(LOG, log as never)
-        snap = { rows, at: Date.now(), error: '', partial, repos: COMPANY.repos, stages, ...(await lookedOf(log)) }
+        const byId = new Map(tasks.map((t) => [t.id, t]))
+        const rows = waiting.map((r) => {
+          const t = r.task ? byId.get(r.task) : undefined
+          const verdict = verdictOf(t?.review)
+          return {
+            ...r,
+            summary: r.summary.length > MEMO_MAX ? `${r.summary.slice(0, MEMO_MAX)}\n\n(cut: open its links for the rest)` : r.summary,
+            hand: handOfRow(r),
+            ...(verdict ? { verdict } : {}),
+            history: historyOf(r.id, t ?? null, facts, log),
+          }
+        })
+        // His rows are his: an agent's row is a board task or an Orca worktree that does not wait for him.
+        const yours = new Set([...rows.map((r) => r.task).filter(Boolean), ...rows.map((r) => r.id)])
+        const paths = new Set(Object.values(facts.tasks).map((f) => f.worktree).filter(Boolean))
+        const agents: AgentRow[] = [
+          ...agentRows(tasks, facts, log, yours, Date.now()),
+          ...orcaAgentRows(own.ps, paths, yours),
+        ]
+        snap = {
+          rows,
+          at: Date.now(),
+          error: '',
+          partial,
+          repos: COMPANY.repos,
+          stages,
+          ...(await lookedOf(log)),
+          agents,
+          handed: handedRows(tasks, facts, log, today),
+          idle: idleOf(tasks, yours),
+          // No HQ config: his marker says Y for "you".
+          people: { owner: COMPANY.owner === 'the owner' ? '' : COMPANY.owner, ceo: COMPANY.ceo.name },
+          ...((await tones().then((t) => (t ? { tones: t } : {}))) as Partial<Snapshot>),
+        }
       } catch (e) {
         const last = await lastOf(orca)
         snap = { ...last, error: e instanceof Error ? e.message : String(e) }
       }
       await orca.storage.set(LAST, snap as never)
-      orca.panels.post('review.changed', snap)
+      orca.panels.post('review.changed', { at: snap.at })
       showCount(snap)
       return snap
     })().finally(() => {
@@ -455,7 +548,7 @@ export function activateWith(
     // Saved too: a plain review.list answers from LAST, which must not bring the old results back.
     const next = { ...last, ...(await lookedOf(log)) }
     await orca.storage.set(LAST, next as never)
-    orca.panels.post('review.changed', next)
+    orca.panels.post('review.changed', { at: next.at })
     return { looked }
   })
   orca.panels.handle('review.approve', async ({ id }) => {

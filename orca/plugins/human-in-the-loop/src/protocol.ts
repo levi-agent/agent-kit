@@ -1,3 +1,25 @@
+/** Who can hold a task: the owner, an agent, or the CEO (the agent that runs the company's board). */
+export type Party = 'you' | 'agent' | 'ceo'
+
+/** Whose turn a task is, and who handed it over (handoff.ts). */
+export interface Hand {
+  holder: Party
+  /** Who handed it to the holder; '' when no source says. */
+  from: Party | ''
+  /** When it changed hands, ms; 0 when no source says. */
+  since: number
+}
+
+/** One line of a task's handoff history: who said or handed what to whom. */
+export interface Handoff {
+  at: number
+  /** reviewer: the board's reviewing agent. */
+  from: Party | 'reviewer'
+  /** '' for a note of the party itself (an agent's error, a review verdict). */
+  to: Party | ''
+  text: string
+}
+
 /** One thing that waits for the owner, shaped for the panel from agent-kit's `review list --json`. */
 export interface Row {
   /** The board id (`maelstrom/671`) or the PR id (`pr:owner/repo#12`); approve and back take it. */
@@ -51,6 +73,74 @@ export interface Row {
   stage?: string
   /** The product id the stage came from (ops/loop/products.json), '' when none. */
   productKey?: string
+  /** Who holds it (him) and who handed it to him, since when. */
+  hand?: Hand
+  /** Its handoff history, oldest first (the board's task events, what was said to its agent, the wait log). */
+  history?: Handoff[]
+  /** The board review's verdict on a result ("pass, 2 minor"); '' or missing when none. */
+  verdict?: string
+}
+
+/** A task an agent holds: working on it, or stuck (handoff.ts agentRows, from the board and Orca). */
+export interface AgentRow {
+  /** The board id (`maelstrom/716`) or `orca:<worktree path>`. */
+  id: string
+  ref: string
+  /** Board task id, '' for an Orca worktree. */
+  task: string
+  state: 'working' | 'stuck'
+  /** Why it is stuck: error (failed, stopped without a summary), limit (a time, token or rate limit, or paused),
+   *  waits (behind another task), prompt (an Orca agent waits at a prompt); '' while working. */
+  why: 'error' | 'limit' | 'waits' | 'prompt' | ''
+  line: string
+  product: string
+  repo?: string
+  /** Working: the agent's own progress line. Stuck: the board's reason, one line. */
+  now: string
+  /** 0 to 100 when the agent reported it; missing otherwise (never a guess). */
+  progress?: number
+  /** Minutes left, when the agent reported them. */
+  eta?: number
+  /** The model it runs on, as people say it ("Fable 5.2"); '' when unknown. */
+  model: string
+  /** When it started working, or got stuck, ms. */
+  since: number
+  hand: Hand
+  /** Stuck only: what the CEO does about it. */
+  ceo?: CeoPlan
+  links: { url: string; label: string }[]
+  history: Handoff[]
+}
+
+/** The CEO's plan for a stuck task: its last action on it, the board's own rule, or none yet. */
+export interface CeoPlan {
+  /** told: the CEO's last words to its agent since it got stuck. queued: the board starts it by itself.
+   *  none: no action yet ("CEO looks at it"). */
+  kind: 'told' | 'queued' | 'none'
+  text: string
+  /** A few words for the narrow column. */
+  short: string
+  /** When the CEO acted, or when the board told the CEO (none); 0 when unknown. */
+  at: number
+  /** No action although the CEO has known for over 12 hours. */
+  late: boolean
+}
+
+/** A task an agent finished today: handed back to the owner as a result. */
+export interface HandedRow {
+  id: string
+  ref: string
+  task: string
+  line: string
+  product: string
+  repo?: string
+  /** How the board says it ended. merged: its PR merged. none: "No change needed." closed: closed with words
+   *  (replaced, superseded, done by hand). */
+  kind: 'merged' | 'none' | 'closed'
+  note: string
+  at: number
+  link: { url: string; label: string } | null
+  history: Handoff[]
 }
 
 /** One product's stage today, from the loop (`pnpm loop stages`). */
@@ -94,6 +184,21 @@ export interface Snapshot {
   hours?: number[]
   /** Asks open per hour, last 7 days, oldest day first (log.ts heat); -1 for hours to come. */
   heat?: number[][]
+  /** Tasks agents hold: working, then stuck. */
+  agents?: AgentRow[]
+  /** Tasks agents finished since local midnight, newest first. */
+  handed?: HandedRow[]
+  /** Board tasks on nobody's desk: not started, and stopped by hand. */
+  idle?: { todo: number; stopped: number }
+  /** The names behind the markers: the owner and the CEO. */
+  people?: { owner: string; ceo: string }
+  /** The two theme colours Orca does not hand to a frame (amber and blue), per mode, from the installed theme. */
+  tones?: Tones
+}
+
+export interface Tones {
+  dark: { warn: string; blue: string }
+  light: { warn: string; blue: string }
 }
 
 export interface ActionResult {
@@ -126,8 +231,9 @@ declare module 'orca' {
     'review.back': { input: { id: string; text: string }; output: ActionResult }
   }
   interface PluginPanelEvents {
-    /** Posted to every open panel after a read. */
-    'review.changed': Snapshot
+    /** Posted to every open panel after a read: the panel asks for the list again (a post is at most 256 KiB,
+     *  a request's answer 1 MiB). */
+    'review.changed': { at: number }
     /** An approve or send back ended. */
     'review.done': ActionResult & { id: string }
   }

@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "human-in-the-loop",
   "name": "Human in the loop",
-  "version": "0.9.0",
-  "description": "Everything that waits for the owner, in three groups: decide (specs, designs, plans, questions), approve (results, PRs, permissions) and do (accounts, logins, keys: the board's You: tasks), from the board, Orca's own worktrees and GitHub, with the product stage each ask unblocks. Company values come from the HQ config that agent-kit orca install writes.",
+  "version": "0.10.0",
+  "description": "Whose turn every task is: the one thing that is next for the owner in full, then a queue (specs, designs and results to approve, agents' questions, the board's You: tasks), beside the tasks agents work on or are stuck on with what the CEO does about each, and what was handed back today. From the work board, Orca's own worktrees and GitHub. Company values come from the HQ config that agent-kit orca install writes.",
   "engines": {
     "orca": ">=1.4.248"
   },
@@ -16,8 +16,8 @@
         "id": "human-in-the-loop",
         "title": "Human in the loop",
         "icon": "flag",
-        "entry": "src/panel.tsx",
-        "ui": "components"
+        "entry": "panel/index.html",
+        "ui": "html"
       }
     ],
     "commands": [

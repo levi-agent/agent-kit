@@ -37,8 +37,17 @@ export const COMPANY = {
   log: { keepMs: 60 * 24 * 3_600_000, max: 3000 },
   /** Repos the panel shows by default (a toggle shows all); empty: no filter. Filled from the HQ config. */
   repos: [] as string[],
-  /** How many cards a lane shows before the short rows. */
-  cards: 3,
+  /** The CEO: the name behind its marker (its first letter), its Orca worktree (never an agent row) and the
+   *  title of its terminal there. Filled from the HQ config's `ceo` block. */
+  ceo: { name: 'CEO', worktree: '', title: 'CEO' },
+  /** A task that changed hands within this time shows both parties and the arrow. */
+  freshMs: 24 * 3_600_000,
+  /** A wait this long is shown in amber. */
+  oldMs: 7 * 24 * 3_600_000,
+  /** The CEO has known of a stuck task this long without acting on it: shown in amber. */
+  lateMs: 12 * 3_600_000,
+  /** The panel splits into his column and the agents' column from this width. */
+  wide: 900,
 }
 
 /** Where `agent-kit orca install` writes this machine's HQ config. */
@@ -68,6 +77,12 @@ export function applyHq(hq: Hq): void {
   ] as const) {
     const v = str(hq[key])
     if (v) COMPANY.defaults[key] = v
+  }
+  if (hq.ceo && typeof hq.ceo === 'object') {
+    for (const key of ['name', 'worktree', 'title'] as const) {
+      const v = str(hq.ceo[key])
+      if (v) COMPANY.ceo[key] = v
+    }
   }
   const s = hq.stages
   if (s && typeof s === 'object') {

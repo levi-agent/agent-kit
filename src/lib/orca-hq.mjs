@@ -21,6 +21,7 @@
  *     "ceo": { "worktree": "../acme-ceo", "displayName": "Lucy", "pinned": true }   // src/lib/orca-ceo.mjs
  *   }
  */
+import { isAbsolute, resolve } from 'node:path'
 
 /** Every plugin the kit ships: its folder under orca/plugins and its manifest id. */
 export const PLUGINS = {
@@ -75,6 +76,14 @@ export function hqConfig(orca, { repoPath, home }) {
   if (orca.board) hq.boardPath = orca.board
   if (orca.ssh) hq.sshHost = orca.ssh
   if (orca.stages) hq.stages = orca.stages
+  // The CEO's name (its marker in the handoff list), its checkout and its terminal's title: Human in the
+  // loop never lists the CEO's own worktree as an agent that works or is stuck.
+  if (orca.ceo?.worktree)
+    hq.ceo = {
+      name: orca.ceo.displayName ?? 'CEO',
+      worktree: isAbsolute(orca.ceo.worktree) ? orca.ceo.worktree : resolve(repoPath, orca.ceo.worktree),
+      title: orca.ceo.terminalTitle ?? 'CEO',
+    }
   if (orca.plugins.includes('agentsgym-numbers') && orca.agentsgym) hq.agentsgym = orca.agentsgym
   if (orca.plugins.includes('hindsight-graph') && orca.hindsight) hq.hindsight = orca.hindsight
   return hq

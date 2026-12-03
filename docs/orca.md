@@ -7,7 +7,7 @@ company) set up their own HQ from the same code, each with its own config, theme
 
 | In the kit | What |
 |---|---|
-| `orca/plugins/human-in-the-loop` | the sidebar panel: everything that waits for the owner (decide, approve, do), with the stage each ask unblocks and a log of waits |
+| `orca/plugins/human-in-the-loop` | the sidebar panel: whose turn every task is. The owner's next task in full and his queue (decide, approve, do), the tasks agents work on or are stuck on with what the CEO does about each, and what was handed back today. A frame panel with its own HTML that follows Orca's theme; keys j/k, d, a, o (its README) |
 | `orca/plugins/agentsgym` (id `agentsgym-numbers`) | the company's agentsgym numbers: visitors, sign-ups, revenue, Distribution Score |
 | `orca/plugins/hindsight-graph` | the brain's entities and links per Hindsight bank, read-only |
 | `orca/theme` + `src/lib/orca-theme.mjs` | the theme as a template: the kit maps colours to Orca's tokens, the repo gives brand colours |
@@ -108,7 +108,10 @@ and point `REPO_URL` in `src/lib/orca-catalog.mjs` at it.
 Add nothing by hand except what Orca needs from you: on the MacBook, with the repo and its vendored kit
 checked out, run `agent-kit orca install`. For the HITL panel to read the mini's board, set `orca.ssh`
 (for example `user@mini` over Tailscale) in the MacBook's config, or the plugin's "Run on another Mac over
-ssh" setting; the paths are then the mini's paths.
+ssh" setting; the paths are then the mini's paths. Everything the panel reads then comes from the mini:
+the review list, the board, its task records and Orca's agents there (`orca worktree ps`). The two theme
+colours a frame does not get from Orca (amber, blue) are read on the MacBook, from the theme this
+install built.
 
 ## herdr to Orca
 
@@ -124,6 +127,7 @@ Native: Orca does it. Plugin: the kit builds it. Gap: nothing does it yet; the c
 | Merge gate | Native via GitHub | branch protection decides; the panel asks for the owner's GitHub approval first |
 | Model per task | Native | `--model`, `--effort` on create |
 | Waiting-for-you list | Plugin | Human in the loop: board rows (the review list) and Orca rows (worktrees marked by run rules step 7) |
+| Whose turn a task is, the agents' own rows | Plugin | Human in the loop: the board's list and task records, the CEO inbox and `orca worktree ps`; the CEO's name and worktree come from `orca.ceo` through the HQ config |
 | Approve, send back an Orca task | Plugin | the panel starts a fresh agent in that worktree with the owner's words (`orca agent launch`) |
 | Company numbers | Plugin | agentsgym numbers: a native panel, since a protected dashboard cannot be framed |
 | Brain graph | Plugin | Hindsight graph, read through the brain gateway |
@@ -133,6 +137,8 @@ Native: Orca does it. Plugin: the kit builds it. Gap: nothing does it yet; the c
 ## Development
 
 Each plugin has tests that run only through Orca's runner (`orca plugin test <folder>`; `check` renders
-each panel scenario, `validate` reads the manifest). `scripts/gates.sh` runs all three for every plugin when
+each scenario of a components panel, `validate` reads the manifest). Human in the loop is a frame panel
+(its own HTML): `check` has nothing to render there, so its tests cover the HTML as strings and the
+buttons and keys against a stand-in for the worker, and `orca plugin shot` shows the live panel. `scripts/gates.sh` runs all three for every plugin when
 the Orca CLI is on the machine; CI has none. `npm test` covers the rest: the catalog, the theme, the HQ
 config, the templates and the install flow against a fake Orca.

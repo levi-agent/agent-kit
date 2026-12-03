@@ -27,8 +27,12 @@ test('the HQ config carries only what an enabled plugin reads', () => {
     agentsgym: { host: 'https://t.example.test' },
     hindsight: { banks: ['acme'] },
     ssh: 'pat@mini',
+    ceo: { worktree: '../r-ceo', displayName: 'Sam' },
   }
   const hq = hqConfig(orcaOf(config, raw), { repoPath: '/r', home: '/h' })
+  // The CEO's checkout is resolved against the repo, as `orca ceo` does.
+  assert.deepEqual(hq.ceo, { name: 'Sam', worktree: '/r-ceo', title: 'CEO' })
+  assert.equal(hqConfig(orcaOf(config, {}), { repoPath: '/r', home: '/h' }).ceo, undefined)
   assert.equal(hq.repoPath, '/r')
   assert.equal(hq.notesDir, '/h/.orca-hq/notes')
   assert.equal(hq.boardPath, '/b')

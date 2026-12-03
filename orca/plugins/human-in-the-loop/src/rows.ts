@@ -196,6 +196,18 @@ export interface BoardTask {
   description?: string
   /** When the task last changed, ms (from its task.json). */
   at?: number | string
+  /** 0 to 100, when its agent reported how far it is. */
+  progress?: number
+  /** Its pull request's URL, when it has one. */
+  pr?: string
+  /** The board review of its work: `meets` and the findings. */
+  review?: unknown
+}
+
+/** A board task id as people say it: `maelstrom/702` is `MB-702` where the company set a prefix. */
+export function refOf(id: string): string {
+  const [repo, n] = id.split('/')
+  return COMPANY.refPrefix[repo] && n ? `${COMPANY.refPrefix[repo]}-${n}` : id
 }
 
 /**
@@ -215,13 +227,12 @@ export function boardRows(tasks: unknown, skip: Set<string>, now = Date.now()): 
     if (!you && !asks) continue
     const kind = you ? 'you' : askKind(str(t.kind))
     const place = taskPlace(kind, title)
-    const n = t.id.split('/').pop() ?? t.id
     const repo = t.id.split('/')[0]
     const desc = str(t.description) || str(t.msg)
     const ask = you ? askLine(desc) : ''
     out.push({
       id: `task:${t.id}`,
-      ref: COMPANY.refPrefix[repo] ? `${COMPANY.refPrefix[repo]}-${n}` : t.id,
+      ref: refOf(t.id),
       kind,
       ...(ask ? { ask } : {}),
       ...actionOf(str(t.msg), ask, title, kind),
@@ -306,7 +317,7 @@ export function actionOf(
 }
 
 /** What a link is called on its button: its host, and where several share a host, the page each opens. */
-function labelOf(url: URL, shared: boolean): string {
+export function labelOf(url: URL, shared: boolean): string {
   if (!shared) return url.host
   // A link that carries the page it is about (a console's ?id=https://site/page/) is named by that page.
   const inner = /[?&][^=]+=(https?%3A[^&]+)/i.exec(url.search)?.[1]?.replace(/%3A/gi, ':').replace(/%2F/gi, '/')

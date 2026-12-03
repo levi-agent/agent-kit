@@ -1,0 +1,330 @@
+/* Human in the loop: the handoff list, KIT-31's variant C. The colours are Orca's own: a frame gets the
+   active theme as --orca-* variables (and a light or dark class on <html>), so light and dark follow Orca
+   and the company's theme. Amber and blue are not among them: frame.ts sets the four --hh-* values from the
+   theme agent-kit built on this Mac, and the values here are the kit's theme defaults. */
+:root {
+  --hh-warn-d: #eacc56;
+  --hh-blue-d: #6db0f4;
+  --hh-warn-l: #7a5800;
+  --hh-blue-l: #1d5fa8;
+}
+html, body { margin: 0; background: var(--orca-background, #0b0f0a); }
+.hh {
+  --bg: var(--orca-background, #0b0f0a);
+  --card: var(--orca-card, #10150f);
+  --pop: var(--orca-popover, #141a13);
+  --fg: var(--orca-foreground, #eef3ea);
+  --mut: var(--orca-muted-foreground, #a3ae9f);
+  --line: var(--orca-border, #253024);
+  --input: var(--orca-input, #344233);
+  --sec: var(--orca-secondary, #1a2219);
+  --pri: var(--orca-primary, #75df8f);
+  --pri-fg: var(--orca-primary-foreground, #07150a);
+  --act: color-mix(in srgb, var(--pri) 13%, var(--bg));
+  --red: var(--orca-destructive, #f07067);
+  --warn: var(--hh-warn-d);
+  --blue: var(--hh-blue-d);
+  --sans: var(--orca-font-sans, 'Hanken Grotesk', system-ui, sans-serif);
+  --mono: var(--orca-font-mono, 'JetBrains Mono', ui-monospace, monospace);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  container-type: inline-size;
+  container-name: hh;
+  box-sizing: border-box;
+  height: 100vh;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--sans);
+  font-size: 13px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+html.light .hh {
+  --warn: var(--hh-warn-l);
+  --blue: var(--hh-blue-l);
+}
+.hh *, .hh *::before, .hh *::after { box-sizing: border-box; }
+.hh h1, .hh h2, .hh h3, .hh h4, .hh p, .hh ol, .hh ul { margin: 0; padding: 0; }
+.hh button { font: inherit; color: inherit; cursor: pointer; }
+.hh a { color: inherit; text-decoration: none; }
+.hh-i { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+.hh-in { display: flex; flex-direction: column; height: 100%; }
+
+/* top bar */
+.hh-top { display: flex; align-items: center; gap: 10px; padding: 12px 16px 6px; }
+.hh-top-t { font-size: 14px; font-weight: 650; white-space: nowrap; }
+.hh-top-s { flex: 1; min-width: 0; color: var(--mut); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hh-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 11px; border-radius: 7px; border: 1px solid var(--input); background: transparent; color: var(--fg); font-size: 12.5px; font-weight: 550; white-space: nowrap; transition: transform 160ms var(--ease-out); }
+.hh-btn:active { transform: scale(0.97); }
+.hh-btn.pri { background: var(--pri); border-color: var(--pri); color: var(--pri-fg); font-weight: 650; }
+.hh-btn.ghost { border-color: transparent; color: var(--mut); padding: 0 8px; }
+.hh-btn.sm { height: 24px; padding: 0 9px; font-size: 11.5px; border-radius: 6px; }
+.hh-btn.icon { width: 28px; height: 28px; padding: 0; }
+.hh-kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 4px; border: 1px solid var(--input); background: var(--card); color: var(--fg); font-family: var(--mono); font-size: 10.5px; font-weight: 500; line-height: 1; }
+.hh-btn.pri .hh-kbd { background: transparent; border-color: color-mix(in srgb, var(--pri-fg) 45%, transparent); color: var(--pri-fg); }
+
+/* saved views */
+.hh-tabs { display: flex; gap: 2px; padding: 0 10px; border-bottom: 1px solid var(--line); }
+.hh-tab { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 9px; border: 0; background: none; color: var(--mut); font-size: 12.5px; font-weight: 550; white-space: nowrap; }
+.hh-tab.sel { color: var(--fg); }
+.hh-tab.sel::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--pri); }
+.hh-n { font-family: var(--mono); font-size: 11px; color: var(--mut); font-weight: 500; }
+.hh-n.me { min-width: 20px; height: 17px; padding: 0 5px; border-radius: 999px; background: var(--pri); color: var(--pri-fg); font-weight: 600; display: inline-flex; align-items: center; justify-content: center; }
+
+/* body: the list, and the detail beside it when a row is selected */
+/* The header, the views and the keys stay put; the list and the open row each scroll by themselves. */
+.hh-body { flex: 1; display: flex; align-items: stretch; min-width: 0; min-height: 0; }
+.hh-list { container-type: inline-size; container-name: hlist; flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; }
+.hh-list-in { flex: 1; min-width: 0; padding: 4px 0 12px; overflow-x: hidden; overflow-y: auto; }
+.hh-col { container-type: inline-size; container-name: hcol; min-width: 0; }
+
+/* a section: whose turn it is */
+.hh-sec-h { display: flex; align-items: center; gap: 8px; height: 32px; margin: 8px 8px 2px; padding: 0 10px 0 8px; border-radius: 7px; background: var(--card); font-size: 12.5px; }
+.hh-sec-b { display: inline-flex; align-items: center; gap: 8px; height: 100%; padding: 0; border: 0; background: none; flex: none; }
+.hh-sec-b > .hh-i { color: var(--mut); }
+.hh-sec-h .hh-chev { width: 12px; height: 12px; }
+.hh-sec.shut .hh-chev { transform: rotate(-90deg); }
+.hh-sec-t { font-weight: 650; white-space: nowrap; }
+.hh-sec-s { margin-left: auto; min-width: 0; color: var(--mut); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hh-sec-h > .hh-btn { height: 22px; font-size: 11.5px; padding: 0 6px; flex: none; }
+.hh-sec.shut .hh-sec-h > .hh-btn { display: none; }
+.hh-sec.me .hh-sec-b > .hh-i:not(.hh-chev) { color: var(--pri); }
+.hh-grp { display: flex; align-items: center; gap: 6px; padding: 10px 20px 3px; font-size: 11px; font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase; color: var(--mut); }
+.hh .hh-fold { padding: 10px 20px 0; color: var(--mut); font-size: 11.5px; }
+
+/* a row: one line. hand, id, kind, title, chips, what it unblocks, how long */
+.hh-row { position: relative; display: flex; align-items: center; gap: 8px; min-height: 34px; margin: 0 8px; padding: 0 10px 0 8px; border-radius: 6px; }
+.hh-row.cur { background: var(--act); }
+@media (hover: hover) and (pointer: fine) {
+  .hh-row { transition: background-color 120ms ease; }
+  .hh-row:hover { background: var(--sec); }
+  .hh-row.cur:hover { background: var(--act); }
+  .hh-btn:hover { background: var(--sec); }
+  .hh-btn.pri:hover { background: var(--pri); filter: brightness(1.06); }
+  .hh-tab:hover { color: var(--fg); }
+}
+.hh-row:has(.hh-t:focus-visible) { outline: 2px solid var(--pri); outline-offset: -2px; }
+.hh-hand { flex: none; display: inline-flex; align-items: center; justify-content: flex-end; gap: 2px; width: 50px; }
+.hh-av { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 5px; font-size: 10.5px; font-weight: 700; line-height: 1; }
+.hh-av.you { border-radius: 999px; background: var(--pri); color: var(--pri-fg); }
+.hh-av.bot { background: var(--sec); border: 1px solid var(--input); color: var(--fg); }
+.hh-av.ceo { border: 1px solid var(--pri); color: var(--pri); }
+.hh-av .hh-i { width: 12px; height: 12px; }
+.hh-av.xs { width: 15px; height: 15px; font-size: 9.5px; border-radius: 4px; }
+.hh-arr { width: 10px; height: 10px; color: var(--mut); stroke-width: 2.5; }
+/* As wide as the longest id on screen (render.ts sets --hh-idw), so "agent-kit/32" fits as "MB-587" does. */
+.hh-id { flex: none; width: var(--hh-idw, 7ch); font-family: var(--mono); font-size: 11px; color: var(--mut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hh-k { flex: none; display: inline-flex; width: 14px; height: 14px; color: var(--mut); }
+.hh-k.k-approve, .hh-k.k-merged { color: var(--pri); }
+.hh-k.k-decide, .hh-k.k-work { color: var(--blue); }
+.hh-k.k-do { color: var(--fg); }
+.hh-k.k-err { color: var(--red); }
+.hh-k.k-limit { color: var(--warn); }
+.hh-k.k-work .hh-i { animation: hh-spin 1.6s linear infinite; }
+.hh-t { flex: 1 1000 auto; min-width: 72px; padding: 0; border: 0; background: none; text-align: left; font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hh-t::after { content: ''; position: absolute; inset: 0; border-radius: 6px; }
+.hh-t:focus-visible { outline: none; }
+.hh :focus-visible { outline: 2px solid var(--pri); outline-offset: 1px; }
+.hh-row .hh-t:focus-visible { outline: none; }
+.hh-row a, .hh-row .hh-act { position: relative; z-index: 1; }
+.hh-sub { display: none; }
+/* A long title is cut first, down to its least width; only then are the chips cut, so that no row is ever
+   wider than its column. The words beside the chips (.hh-un) give way before both. */
+.hh-chips { flex: 0 1 auto; min-width: 0; overflow: hidden; display: inline-flex; align-items: center; gap: 4px; }
+.hh-chips > * { flex: none; }
+.hh-chip { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--mut); font-size: 11px; font-weight: 550; white-space: nowrap; }
+.hh-chip .hh-i { width: 11px; height: 11px; }
+.hh-chip.t { color: var(--fg); }
+.hh-chip.ok { color: var(--pri); }
+.hh-chip.warn { color: var(--warn); border-color: var(--warn); }
+.hh-chip.link { color: var(--fg); }
+.hh-chip.nw { display: none; }
+.hh-bar { width: 28px; height: 4px; border-radius: 2px; background: var(--sec); overflow: hidden; display: inline-flex; }
+.hh-bar > span { background: var(--blue); border-radius: 2px; }
+.hh-un { flex: 0 1000000 300px; display: inline-flex; align-items: center; gap: 5px; min-width: 0; color: var(--mut); font-size: 12px; white-space: nowrap; overflow: hidden; }
+.hh-un > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hh-un .hh-i { width: 12px; height: 12px; }
+.hh-un.warn { color: var(--warn); }
+.hh-age { flex: none; min-width: 40px; text-align: right; color: var(--mut); font-size: 11.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hh-age.old { color: var(--warn); }
+.hh-act { display: none; }
+/* under a queue row: the second press its key asked for, and how its last action ended */
+.hh-row-x { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 8px 4px; padding: 2px 10px 6px 66px; }
+.hh .hh-row-x .hh-out { margin: 0; }
+
+/* B, two-line inbox: the sentence in full, the facts under it */
+.v-b .hh-row { display: grid; grid-template-columns: auto 14px minmax(0, 1fr) auto auto; grid-template-areas: 'hand k t chips age' 'hand . sub sub act'; column-gap: 8px; row-gap: 2px; align-items: center; padding: 8px 10px 8px 8px; }
+.v-b .hh-hand { grid-area: hand; align-self: start; margin-top: 1px; }
+.v-b .hh-id, .v-b .hh-un, .v-b .hh-chip.nw { display: none; }
+.v-b .hh-k { grid-area: k; align-self: start; margin-top: 3px; }
+.v-b .hh-t { grid-area: t; white-space: normal; font-weight: 550; line-height: 1.35; text-wrap: pretty; }
+.v-b .hh-chips { grid-area: chips; align-self: start; }
+.v-b .hh-age { grid-area: age; align-self: start; margin-top: 2px; }
+.v-b .hh-sub { grid-area: sub; display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--mut); font-size: 12px; white-space: nowrap; overflow: hidden; }
+.hh-sid { flex: none; font-family: var(--mono); font-size: 11px; }
+.hh-sx { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hh-sub .hh-av { flex: none; }
+.v-b .hh-act { grid-area: act; display: inline-flex; justify-self: end; }
+
+/* C, next up and queue: the one thing to do now, then the rest */
+.hh-next { display: flex; flex-direction: column; gap: 8px; margin: 8px 8px 6px; padding: 12px 14px 12px; border-radius: 10px; border: 1px solid var(--input); background: var(--card); }
+.hh-next-h { display: flex; align-items: center; gap: 8px; color: var(--mut); font-size: 11.5px; }
+.hh-next-l { font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase; font-size: 11px; }
+.hh-next-h .hh-age { margin-left: auto; }
+.hh-next-h .hh-id { width: auto; }
+.hh-next-t { padding: 0; border: 0; background: none; text-align: left; font-size: 16px; font-weight: 650; line-height: 1.3; text-wrap: balance; }
+.hh-next-u { display: flex; align-items: flex-start; gap: 6px; color: var(--pri); font-size: 12.5px; line-height: 1.4; }
+.hh-next-u .hh-i { width: 13px; height: 13px; margin-top: 2px; }
+.hh-next-b { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px; }
+.v-c .hh-un { display: none; }
+.hh-next.cur { border-color: var(--pri); }
+.hh-next.none { flex-direction: row; align-items: flex-start; gap: 10px; }
+.hh-next.none > .hh-i { width: 16px; height: 16px; margin-top: 3px; color: var(--pri); }
+.hh .hh-next.none .hh-next-t { font-size: 14px; }
+.hh-next-u.quiet { color: var(--mut); margin-top: 2px; }
+
+/* narrow column: Orca's right sidebar, the list beside an open row, the agents' column of C */
+@container hcol (max-width: 620px) {
+  .hh-hand { width: 30px; }
+  .hh-row-x { padding-left: 46px; }
+  .hh-hand .from { display: none; }
+  .hh-id, .hh-un { display: none; }
+  .hh-chip:not(.keep) { display: none; }
+  .hh-chip.nw.keep { display: inline-flex; }
+  .hh-age { min-width: 30px; }
+  .hh-sec-s.long { display: none; }
+  /* Beside Mark seen there is no room for the digest. */
+  .hh-sec-h:has(> .hh-btn) .hh-sec-s { display: none; }
+  .v-b .hh-row { grid-template-areas: 'hand k t chips age' 'hand . sub sub sub'; }
+  .v-b .hh-act { display: none; }
+  .v-b .hh-chip.nw { display: none; }
+}
+@container hcol (min-width: 621px) {
+  .hh-sec-s.short { display: none; }
+  .hh-t { min-width: 160px; }
+  /* Until the column has room for the CEO's plan in words, its short form stays as a chip. */
+  .v-c .hh-row.agent .hh-chip.nw { display: inline-flex; }
+}
+/* The agents' column of the split view: the title, the progress and the CEO's plan. Why a task is stuck (its
+   icon says which kind) and the model are in its detail. */
+@container hcol (min-width: 621px) and (max-width: 799px) {
+  .v-c .hh-row.agent .hh-chip:not(.keep) { display: none; }
+}
+/* Only a column this wide has room, beside the title, for what an agent is doing and what the CEO does about
+   a stuck one in words. The agents' column of the split view is narrower than this on most screens. */
+@container hcol (min-width: 1000px) {
+  .v-c .hh-row.agent .hh-un { display: inline-flex; }
+  .v-c .hh-row.agent .hh-chip.nw { display: none; }
+}
+@container hlist (min-width: 900px) {
+  .v-c .hh-cols.split { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); column-gap: 4px; align-items: start; }
+}
+
+/* keyboard */
+.hh-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 14px; padding: 8px 16px 9px; border-top: 1px solid var(--line); color: var(--mut); font-size: 11.5px; }
+.hh-key { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+
+/* a selected row: the ask, the steps, the buttons, who handed what to whom */
+.hh-detail { flex: 1 1 0; min-width: 0; padding: 16px 24px 28px; display: flex; flex-direction: column; gap: 14px; }
+.hh-d-top { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.hh-d-top .hh-hand { width: auto; }
+.hh-d-top .hh-id { width: auto; font-size: 11.5px; }
+.hh-d-top .hh-age { margin-left: auto; }
+.hh-d-h { font-size: 19px; font-weight: 650; line-height: 1.3; text-wrap: balance; }
+.hh-facts { display: flex; flex-wrap: wrap; gap: 5px 16px; color: var(--mut); font-size: 12.5px; }
+.hh-fact { display: inline-flex; align-items: flex-start; gap: 6px; }
+.hh-fact .hh-i { width: 13px; height: 13px; margin-top: 2px; }
+.hh-fact.u { color: var(--pri); }
+.hh-fact.warn { color: var(--warn); }
+.hh-d-cols { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 32px; align-items: start; }
+.hh-d-main, .hh-d-rail { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.hh .hh-h4 { font-size: 11px; font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase; color: var(--mut); margin-bottom: 6px; }
+.hh-ask { max-width: 62ch; font-size: 14px; line-height: 1.5; text-wrap: pretty; }
+.hh-steps { list-style: none; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.hh-step { display: flex; align-items: flex-start; gap: 10px; padding: 9px 12px; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.45; }
+.hh-step:first-child { border-top: 0; }
+.hh-num { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin-top: 1px; border-radius: 999px; background: var(--sec); border: 1px solid var(--input); font-family: var(--mono); font-size: 10.5px; }
+.hh-step-x { min-width: 0; }
+.hh-step-x small { display: block; color: var(--mut); font-size: 12px; }
+.hh a.hh-lnk { color: var(--pri); font-weight: 550; white-space: nowrap; }
+.hh a.hh-lnk .hh-i { width: 11px; height: 11px; vertical-align: -1px; margin-left: 3px; }
+.hh-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.hh-lbl { display: block; font-size: 11px; font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase; color: var(--mut); margin-bottom: 6px; }
+.hh-note { display: block; width: 100%; min-height: 60px; padding: 8px 10px; border-radius: 7px; border: 1px solid var(--input); background: var(--bg); color: var(--fg); font: inherit; font-size: 12.5px; resize: vertical; }
+.hh-note::placeholder { color: var(--mut); }
+.hh-hint { color: var(--mut); font-size: 11.5px; line-height: 1.45; }
+.hh-hist { list-style: none; }
+.hh-ev { display: grid; grid-template-columns: 50px minmax(0, 1fr); column-gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 12.5px; line-height: 1.45; }
+.hh-ev:first-child { border-top: 0; padding-top: 0; }
+.hh-ev .hh-hand { width: 50px; align-self: start; margin-top: 1px; }
+.hh-ev .hh-hand .from { display: inline-flex; }
+.hh-ev-x { min-width: 0; }
+.hh-ev-x b { font-weight: 650; }
+.hh-ev-t { display: block; font-family: var(--mono); font-size: 11px; color: var(--mut); }
+.hh-ev.now .hh-ev-x { color: var(--pri); }
+.hh .hh-find { display: flex; flex-direction: column; gap: 6px; padding-left: 18px; font-size: 13px; line-height: 1.45; max-width: 62ch; }
+.hh-links { display: flex; flex-direction: column; }
+.hh-link { display: flex; align-items: center; gap: 8px; height: 30px; border-top: 1px solid var(--line); font-size: 12.5px; white-space: nowrap; }
+.hh-link:first-child { border-top: 0; }
+.hh-link .hh-i { color: var(--mut); }
+.hh-link-x { margin-left: auto; color: var(--mut); font-size: 11.5px; }
+.hh-back-l { display: none; }
+
+@container hh (min-width: 701px) {
+  .hh.open .hh-list { flex: 0 0 400px; border-right: 1px solid var(--line); }
+}
+@container hh (max-width: 700px) {
+  .hh-top { padding: 10px 12px 4px; }
+  .hh-top-s { display: none; }
+  .hh-top { justify-content: space-between; }
+  .hh-tabs { padding: 0 4px; }
+  .hh-tab { padding: 0 7px; }
+  .hh-sec-h, .hh-row { margin-left: 4px; margin-right: 4px; }
+  .hh-next { margin-left: 4px; margin-right: 4px; }
+  .hh-keys { padding: 8px 12px 9px; gap: 5px 10px; }
+  .hh-key.wide { display: none; }
+  .hh.open .hh-list, .hh.open .hh-tabs { display: none; }
+  .hh-detail { padding: 6px 12px 20px; gap: 12px; }
+  .hh-d-h { font-size: 16px; }
+  .hh-d-cols { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .hh-ask { font-size: 13.5px; }
+  .hh-back-l { display: inline; }
+}
+
+/* what the canvas did not need: states of a live panel */
+.hh-btn:disabled { opacity: 0.45; cursor: default; }
+.hh-btn.sure { background: var(--warn); border-color: var(--warn); color: var(--bg); font-weight: 650; }
+.hh-btn.sure .hh-kbd { background: transparent; border-color: color-mix(in srgb, var(--bg) 45%, transparent); color: var(--bg); }
+.hh-btn.busy .hh-i, .hh-i.spin { animation: hh-spin 0.9s linear infinite; }
+@keyframes hh-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .hh-btn.busy .hh-i, .hh-i.spin, .hh-k.k-work .hh-i { animation: none; }
+  .hh-btn { transition: none; }
+}
+.hh .hh-empty { display: flex; align-items: center; gap: 8px; padding: 8px 20px 4px; color: var(--mut); font-size: 12px; }
+.hh .hh-alert { display: flex; align-items: flex-start; gap: 8px; margin: 4px 12px 6px; padding: 8px 10px; border-radius: 7px; border: 1px solid var(--warn); color: var(--warn); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.hh .hh-alert.bad { border-color: var(--red); color: var(--red); }
+.hh-alert .hh-i { margin-top: 2px; }
+.hh-alert span { color: var(--fg); }
+.hh .hh-out { font-size: 12.5px; }
+.hh-out.ok { color: var(--pri); }
+.hh-out.bad { color: var(--red); }
+.hh-row.seen { opacity: 0.55; }
+.hh-fact.bad { color: var(--red); }
+.hh-fact .hh-bar { margin-top: 7px; }
+.hh-ask.warn { color: var(--warn); }
+.hh-ask.hh-plan { display: flex; align-items: flex-start; gap: 8px; }
+.hh-plan .hh-av { margin-top: 3px; }
+.hh-when { color: var(--mut); font-family: var(--mono); font-size: 11px; white-space: nowrap; }
+.hh-memo { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.hh-memo .hh-h4 { margin-bottom: 0; margin-top: 4px; }
+.hh-memo .hh-ask { font-size: 13px; overflow-wrap: anywhere; }
+.hh-code { font-family: var(--mono); font-size: 0.92em; padding: 1px 4px; border-radius: 4px; background: var(--sec); }
+.hh-pre { margin: 0; padding: 8px 10px; border-radius: 7px; background: var(--card); border: 1px solid var(--line); font-family: var(--mono); font-size: 11.5px; overflow-x: auto; }
+.hh a.hh-lnk { white-space: normal; overflow-wrap: anywhere; }
+.hh-step-x { overflow-wrap: anywhere; }
+.hh-link-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hh-link .hh-link-x { flex: none; padding-left: 8px; }
+a.hh-chip.link:focus-visible { outline: 2px solid var(--pri); }
+.hh-detail { overflow-wrap: anywhere; overflow-y: auto; min-height: 0; }
+.hh-detail > * { flex: none; }

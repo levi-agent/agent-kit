@@ -1,4 +1,8 @@
 // Runs the worker's activate over a mock host with a fake agent-kit, so no board or GitHub is read.
+import { execFile } from 'node:child_process'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { applyHq } from './config'
 import { orcaPrompt, orcaRows } from './orca-rows'
@@ -97,11 +101,23 @@ function fakeKit(calls: string[][]): Run {
 const orcaEmpty = (args: string[]) =>
   JSON.stringify({ ok: true, result: args[0] === 'repo' ? { repos: [] } : { worktrees: [] } })
 
-function activate(run: Run) {
+// The board's facts (facts.ts): none, unless a test hands some in.
+const NO_BOARD_FACTS = JSON.stringify({ v: 1, tasks: [], inbox: [] })
+
+function activate(run: Run, boardFacts = NO_BOARD_FACTS, ps: unknown[] = []) {
   const wrapped: Run = (f, a, c, ms) =>
-    f.endsWith('/orca') ? Promise.resolve(orcaEmpty(a)) : run(f, a, c, ms)
-  return { default: (orca: Parameters<typeof activateWith>[0]) => activateWith(orca, wrapped) }
+    f.endsWith('/orca')
+      ? Promise.resolve(a[1] === 'ps' ? JSON.stringify({ ok: true, result: { worktrees: ps } }) : orcaEmpty(a))
+      : a[0] === '-e'
+        ? Promise.resolve(boardFacts)
+        : run(f, a, c, ms)
+  return {
+    default: (orca: Parameters<typeof activateWith>[0]) =>
+      // No theme of this machine in a test.
+      activateWith(orca, wrapped, undefined, undefined, false, undefined, async () => TONES),
+  }
 }
+const TONES = { dark: { warn: '#eacc56', blue: '#6db0f4' }, light: { warn: '#7a5800', blue: '#1d5fa8' } }
 
 test('reads the review list once and keeps it', async () => {
   const calls: string[][] = []
@@ -800,5 +816,141 @@ test('without an HQ config the prompts and refs stay neutral', async () => {
   } finally {
     COMPANY.owner = before.owner
     COMPANY.refPrefix = before.prefix
+  }
+})
+
+test("the list says whose turn every task is: his rows, the agents' rows, the CEO's plan, what came back", async () => {
+  const now = Date.now()
+  const H = 3_600_000
+  const fact = (id: string, over: object) => ({ id, title: '', stage: 'working', created: now - 50 * H, at: now - H, startedAt: now - 40 * H, ...over })
+  const boardFacts = JSON.stringify({
+    v: 1,
+    ceo: true,
+    tasks: [
+      fact('maelstrom/427', {
+        title: 'chore: sandbox licence',
+        stage: 'asks',
+        blocked: { at: now - 5 * H, kind: 'auth', msg: 'needs a login' },
+        saidBy: [{ by: 'you', head: 'CEO: use the sandbox, never production.', at: now - 30 * H }],
+      }),
+      fact('maelstrom/700', { title: 'feat: something', since: now - 2 * H, model: 'claude-fable-5-2', worktree: '/w/700', watch: { msg: 'Testing', progress: 40, at: now } }),
+      fact('maelstrom/638', { title: 'You: submit on Product Hunt', stage: 'done', startedAt: 0 }),
+      fact('maelstrom/710', { title: 'fix(ops): the janitor', stage: 'done', mergedAt: now - 1000, prState: 'merged', pr: 'https://github.com/biering/maelstrom/pull/810' }),
+      fact('maelstrom/711', { title: 'feat(ops): router', since: now - 20 * H }),
+    ],
+    inbox: [
+      { at: now - 5 * H, id: 'maelstrom/427', kind: 'blocked', event: 'needs you', msg: 'needs a login', from: '' },
+      { at: now - 20 * H, id: 'maelstrom/711', kind: 'error', event: 'failed', msg: 'Could not push the branch', from: '' },
+    ],
+  })
+  const board = [
+    ...BOARD,
+    { id: 'maelstrom/710', state: 'done', stage: 'done', app: 'agent', title: 'fix(ops): the janitor', msg: 'Merged: https://github.com/biering/maelstrom/pull/810.', pr: 'https://github.com/biering/maelstrom/pull/810' },
+    { id: 'maelstrom/711', state: 'error', stage: 'error', app: 'agent', title: 'feat(ops): router', msg: 'Could not push the branch' },
+    { id: 'maelstrom/712', state: 'idle', stage: 'todo', app: 'agent', title: 'feat: later', msg: '' },
+  ]
+  const run: Run = async (file, args) => {
+    if (file.endsWith('herdr-projects')) return JSON.stringify(board)
+    if (file === '/bin/cat') return JSON.stringify({ description: 'Step 1. Do it.', at: 7 })
+    return args[2] === 'list' ? JSON.stringify(LIST) : ''
+  }
+  const ps = [
+    { path: '/w/700', displayName: 'task', repo: 'maelstrom', agents: [{ state: 'working' }] },
+    { path: '/w/landing', displayName: 'landing', repo: 'maelstrom', agents: [{ state: 'waiting', taskTitle: 'Redo the hero' }] },
+  ]
+  const worker = await mountWorker(activate(run, boardFacts, ps), { host: mockHost({ settings: { boardPath: '/board' } }) })
+  const snap = await worker.request('review.list', { fresh: true })
+  // The fake has no loop to read stages from; nothing else may be missing.
+  assert.deepEqual(snap.partial.filter((p) => !p.startsWith('stages:')), [])
+  // His rows: who handed each to him.
+  const auth = snap.rows.find((r) => r.id === 'task:maelstrom/427')
+  assert.deepEqual(auth?.hand, { holder: 'you', from: 'agent', since: auth?.at ?? 0 })
+  assert.deepEqual(
+    auth?.history?.map((e) => `${e.from}>${e.to}: ${e.text}`),
+    ['ceo>agent: Sandbox licence', 'ceo>agent: use the sandbox, never production.', 'agent>you: needs a login'],
+  )
+  assert.equal(snap.rows.find((r) => r.id === 'task:maelstrom/600')?.hand?.from, 'ceo')
+  // The agents: the board's working task (its Orca worktree is not a second row), a stuck one with the
+  // CEO's plan, and an Orca worktree that waits at a prompt. His own rows are not among them.
+  assert.deepEqual(
+    snap.agents?.map((a) => [a.ref, a.state, a.why, a.now]),
+    [
+      ['MB-700', 'working', '', ''],
+      ['MB-711', 'stuck', 'error', 'Could not push the branch'],
+      ['landing', 'stuck', 'prompt', 'waits at a prompt in Orca'],
+    ],
+  )
+  assert.equal(snap.agents?.[0].progress, 40)
+  assert.equal(snap.agents?.[0].model, 'Fable 5.2')
+  assert.equal(snap.agents?.[1].ceo?.kind, 'none')
+  assert.equal(snap.agents?.[1].ceo?.late, true)
+  // Handed back today: the merged task, not the You: task he did himself.
+  assert.deepEqual(snap.handed?.map((h) => [h.ref, h.kind, h.note]), [['MB-710', 'merged', 'PR #810']])
+  assert.deepEqual(snap.idle, { todo: 1, stopped: 0 })
+  assert.deepEqual(snap.people, { owner: 'Christoph', ceo: 'CEO' })
+  assert.deepEqual(snap.tones, TONES)
+  // The panels are told to ask again, not sent the list: a post holds a quarter of what an answer does.
+  const post = worker.posts.filter((p) => p.event === 'review.changed').pop()
+  assert.deepEqual(Object.keys(post?.payload as object), ['at'])
+  await worker.deactivate()
+})
+
+test('without the board facts the rows still show, and nothing closes in the wait log', async () => {
+  const calls: string[][] = []
+  const worker = await mountWorker(activate(fakeKit(calls), 'zsh: no such file: node'), {
+    host: mockHost({ settings: { repoPath: '/repo', nodePath: '/node' } }),
+  })
+  const snap = await worker.request('review.list', { fresh: true })
+  assert.ok(snap.rows.some((r) => r.id === 'maelstrom/671') && snap.rows.some((r) => r.id === 'task:maelstrom/600'))
+  assert.deepEqual(snap.partial.filter((p) => !p.startsWith('stages:')), ['handoffs: the board facts are not JSON'])
+  assert.equal(snap.error, '')
+  // Every row still says who holds it; the history is what the wait log knows.
+  assert.ok(snap.rows.every((r) => r.hand?.holder === 'you'))
+  // The board's list alone still gives the agents' rows, without times.
+  assert.deepEqual(snap.agents?.map((a) => [a.ref, a.since]), [['MB-700', 0]])
+  await worker.deactivate()
+})
+
+test('over ssh the board facts script reaches the other Mac whole: a real shell runs what ssh would send', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hitl-ssh-'))
+  try {
+    await mkdir(join(dir, 'tasks/maelstrom/700'), { recursive: true })
+    await writeFile(
+      join(dir, 'tasks/maelstrom/700/task.json'),
+      JSON.stringify({ title: "feat: it's a thing", stage: 'working', startedAgentAt: 5, since: 9, model: 'claude-opus-5-5' }),
+    )
+    const sent: string[] = []
+    const run: Run = (f, a) => {
+      const cmd = a[a.length - 1]
+      assert.equal(f, '/usr/bin/ssh')
+      sent.push(cmd)
+      if (cmd.includes("herdr-projects' 'list'"))
+        return Promise.resolve(JSON.stringify([{ id: 'maelstrom/700', state: 'working', stage: 'working', app: 'agent', title: "feat: it's a thing", msg: 'Building' }]))
+      if (cmd.includes("/orca' ")) return Promise.resolve(JSON.stringify({ ok: true, result: { worktrees: [], repos: [] } }))
+      if (!cmd.includes("' '-e' '")) return Promise.resolve('{}')
+      // The remote side: sshd hands the one string to the account's shell.
+      return new Promise((resolve, reject) =>
+        execFile('/bin/sh', ['-c', cmd], { cwd: '/', timeout: 20_000, maxBuffer: 1 << 24, env: process.env }, (e, out, err) =>
+          e ? reject(new Error(err || e.message)) : resolve(out),
+        ),
+      )
+    }
+    const host = mockHost({ settings: { sshHost: 'lucy@mini', boardPath: dir, repoPath: '/r', nodePath: process.execPath } })
+    const worker = await mountWorker(
+      { default: (o: Parameters<typeof activateWith>[0]) => activateWith(o, run, undefined, undefined, false, undefined, async () => null) },
+      { host },
+    )
+    const snap = await worker.request('review.list', { fresh: true })
+    assert.deepEqual(snap.partial.filter((p) => p.startsWith('handoffs:')), [])
+    assert.deepEqual(
+      snap.agents?.map((a) => [a.ref, a.line, a.now, a.model, a.since]),
+      [['MB-700', "It's a thing", 'Building', 'Opus 5.5', 9]],
+    )
+    // Orca's agents are asked on the other Mac too.
+    assert.ok(sent.some((c) => c.includes("/orca' 'worktree' 'ps'")))
+    assert.equal(snap.tones, undefined)
+    await worker.deactivate()
+  } finally {
+    await rm(dir, { recursive: true, force: true })
   }
 })
