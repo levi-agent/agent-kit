@@ -26,7 +26,10 @@ agent does them itself (agent-kit `docs/orca.md`, "herdr to Orca").
    - a spec to approve before the build: `orca worktree set --worktree active
      --unread --workspace-status in-review --comment "Spec: <one line>"`;
    - a result to ship (PR open): the same with `--comment "Result: <one line>"`;
-   - a question, a login, a key: `--workspace-status todo --comment "Needs you: <why>"`.
+   - a question, a login, a key: `--workspace-status todo --comment "Needs you: <minutes> min: <verb> <what>"`,
+     the one thing {{owner}} does, verb first ("Needs you: 5 min: raise the licence limit to 5 on
+     sandbox.polar.sh"); no agent talk ("Parked", "see closing note"): the panel shows it as "You: …".
+     The steps and links go in the note (`vendor/agent-kit/rules/decision-memo.md`, "The ask line").
    The answer starts a fresh agent here with its words; read the note and go on.
 8. **Closing note.** Before you stop, write the summary (or the question) to
    `~/.orca-hq/notes/<YYYY-MM-DD>-<worktree name>.md`, then append ONE line to the

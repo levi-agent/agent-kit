@@ -65,6 +65,18 @@ test('the grid puts asks under their stage and company asks in a line without on
   assert.deepEqual(g.lines[1].cells, { '': ['c'] })
 })
 
+test('a board ask the review list held (maelstrom/490) stays open as the board row (task:maelstrom/490)', () => {
+  let log = updateLog([], [row({ id: 'maelstrom/490', at: 500 })], 2000, true)
+  log = updateLog(log, [row({ id: 'task:maelstrom/490' })], 3000, true)
+  assert.equal(log.length, 1)
+  assert.equal(log[0].closed, 0)
+  assert.equal(log[0].id, 'task:maelstrom/490')
+  assert.equal(log[0].opened, 500)
+  assert.deepEqual(results(log, 0), [])
+  log = updateLog(log, [], 4000, true)
+  assert.equal(log[0].closed, 4000)
+})
+
 test('the log opens an entry per new ask and closes it when the ask is gone', () => {
   const a = row({ id: 'a', at: 500 })
   let log = updateLog([], [a, row({ id: 'b' })], 2000, true)

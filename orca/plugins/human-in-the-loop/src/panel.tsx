@@ -29,7 +29,7 @@ import {
   update,
 } from 'orca'
 import { COMPANY } from './config'
-import { inScope } from './rows'
+import { inScope, TASK_KINDS } from './rows'
 import type { Row as Item, ProductStage, Snapshot } from './protocol'
 import { gridOf } from './stages'
 
@@ -79,7 +79,7 @@ async function approve(it: Item): Promise<void> {
   update(outcome, (o) => ({ ...o, [it.id]: r }))
 }
 
-/** Done and feedback on a board task (a You: task or an agent's ask). */
+/** Done (a You: task, a login in place) or Grant it (a permission), asked once more, on a board task. */
 async function confirmDone(it: Item): Promise<void> {
   if (read(confirming) !== `done:${it.id}`) {
     set(confirming, `done:${it.id}`)
@@ -89,7 +89,7 @@ async function confirmDone(it: Item): Promise<void> {
   await taskAct(it, 'done')
 }
 
-async function taskAct(it: Item, what: 'done' | 'feedback'): Promise<void> {
+async function taskAct(it: Item, what: 'done' | 'answer'): Promise<void> {
   const text = read(drafts)[it.id] ?? ''
   const base = {
     task: it.task,
@@ -102,7 +102,7 @@ async function taskAct(it: Item, what: 'done' | 'feedback'): Promise<void> {
           ...base,
           text: it.kind === 'permission' && !text.trim() ? 'Yes, go ahead.' : text,
         })
-      : await plugin.request('task.feedback', { ...base, text })
+      : await plugin.request('task.answer', { ...base, text })
   update(outcome, (o) => ({ ...o, [it.id]: r }))
   if (r.ok) update(drafts, (d) => ({ ...d, [it.id]: '' }))
 }
@@ -137,6 +137,90 @@ const LANES: { id: Lane; title: string; icon: 'check' | 'hammer' | 'bell'; line:
 ]
 const laneOf = (r: Item): Lane => (r.group === 'do' ? 'do' : 'approve')
 const short = (ref: string) => ref.split(' ')[0]
+/** A board task that waits for him (a You: task, an agent's question, permission or login): never approved here. */
+const isTask = (it: Item) => Boolean(it.task) && TASK_KINDS.has(it.kind)
+/** Anything that waits on him to do or answer, not to approve: a board task, or an Orca worktree's "Needs you". */
+const asksHim = (it: Item) => isTask(it) || it.kind === 'question'
+
+/** What Done means on a board task, by kind; none: the kind has no Done (an agent's question is answered). */
+function doneWords(it: Item): { press: string; sure: string; note: string } | null {
+  switch (it.kind) {
+    case 'you':
+      return { press: 'Done', sure: 'Yes, mark done', note: 'Done marks the task done on the board and tells the CEO.' }
+    case 'permission':
+      return { press: 'Grant it', sure: 'Yes, grant it', note: 'Grant it tells the agent yes, go ahead.' }
+    case 'auth':
+      return { press: 'Done', sure: 'Yes, it is set', note: 'Done tells the agent the login or key is in place.' }
+    default:
+      return null
+  }
+}
+
+/** Done (or Grant it) on a board task, with its confirm step: the card and the opened ask share it. */
+function DoneButton({ it, variant = 'solid' }: { it: Item; variant?: 'solid' | 'outline' }) {
+  const words = doneWords(it)
+  if (!words) return null
+  const sure = read(confirming) === `done:${it.id}`
+  return (
+    <Button
+      size="sm"
+      tone={sure ? 'warning' : 'success'}
+      variant={sure ? 'solid' : variant}
+      icon="check"
+      onPress={() => confirmDone(it)}
+    >
+      {sure ? words.sure : words.press}
+    </Button>
+  )
+}
+
+/** The buttons of a board task: Done (by kind) and Answer, with the box his words go in. */
+function TaskActions({ it }: { it: Item }) {
+  const words = doneWords(it)
+  const sure = read(confirming) === `done:${it.id}`
+  return (
+    <Stack gap="xs">
+      <Textarea
+        label="Your answer"
+        rows={2}
+        placeholder={
+          it.kind === 'you'
+            ? 'What you did, or your answer (optional for Done)'
+            : 'What its agent should know or do'
+        }
+        value={read(drafts)[it.id] ?? ''}
+        onChange={(v) => update(drafts, (d) => ({ ...d, [it.id]: v }))}
+      />
+      <Row gap="xs">
+        <DoneButton it={it} />
+        {sure ? (
+          <Button size="sm" variant="ghost" onPress={() => set(confirming, '')}>
+            Cancel
+          </Button>
+        ) : null}
+        <Button
+          size="sm"
+          tone={words ? undefined : 'success'}
+          variant={words ? 'outline' : 'solid'}
+          icon="next"
+          onPress={() => taskAct(it, 'answer')}
+        >
+          Answer
+        </Button>
+      </Row>
+      <Text size="xs" muted>
+        {[
+          words?.note,
+          it.kind === 'you'
+            ? 'Answer writes your words into the task and tells the CEO.'
+            : 'Answer sends your words to its agent.',
+        ]
+          .filter(Boolean)
+          .join(' ')}
+      </Text>
+    </Stack>
+  )
+}
 
 /** The decision memo comes first; the buttons and the links follow. */
 function Actions({ it }: { it: Item }) {
@@ -161,7 +245,9 @@ function Actions({ it }: { it: Item }) {
           </Text>
         </Stack>
       ) : null}
-      {it.canApprove ? (
+      {isTask(it) ? (
+        <TaskActions it={it} />
+      ) : it.canApprove ? (
         <Stack gap="xs">
           <Row gap="xs">
             <Button
@@ -211,40 +297,6 @@ function Actions({ it }: { it: Item }) {
             </Button>
           </Row>
         </Stack>
-      ) : it.task ? (
-        <Stack gap="xs">
-          <Textarea
-            label={it.kind === 'you' ? 'Note or feedback' : 'Answer or feedback'}
-            rows={2}
-            placeholder="Optional for done; needed for feedback"
-            value={read(drafts)[it.id] ?? ''}
-            onChange={(v) => update(drafts, (d) => ({ ...d, [it.id]: v }))}
-          />
-          <Row gap="xs">
-            <Button
-              size="sm"
-              tone={read(confirming) === `done:${it.id}` ? 'warning' : 'success'}
-              icon="check"
-              onPress={() => confirmDone(it)}
-            >
-              {read(confirming) === `done:${it.id}`
-                ? it.kind === 'permission'
-                  ? 'Yes, grant it'
-                  : 'Yes, mark done'
-                : it.kind === 'permission'
-                  ? 'Grant it'
-                  : 'Done'}
-            </Button>
-            <Button size="sm" variant="outline" icon="edit" onPress={() => taskAct(it, 'feedback')}>
-              Give feedback
-            </Button>
-          </Row>
-          <Text size="xs" muted>
-            {it.kind === 'you'
-              ? 'Done marks the task done on the board and tells the CEO. Feedback goes to the CEO inbox.'
-              : `${it.kind === 'permission' ? 'Grant it tells the agent yes, go ahead.' : 'Done tells the agent to carry on.'} Feedback goes to the agent as a message.`}
-          </Text>
-        </Stack>
       ) : (
         <Text size="xs" muted>
           Approve it on GitHub: the link below.
@@ -274,18 +326,37 @@ function Detail({ it }: { it: Item }) {
           <Badge>{it.product}</Badge>
         </Row>
       </Row>
-      <Heading level={3}>{it.line}</Heading>
-      <Text size="xs" muted>
-        {it.why}
-        {it.ci ? ` · CI ${it.ci}` : ''} · waiting <RelativeTime at={it.at} muted />
-      </Text>
-      {it.unblocks ? (
+      {asksHim(it) ? (
+        <Stack gap="xs">
+          <Heading level={2}>{youLine(it)}</Heading>
+          <Text size="xs" muted>
+            {factsOf(it)}
+          </Text>
+          {it.ask && it.ask !== it.action ? <Text>{it.ask}</Text> : null}
+          <Text size="xs" muted>
+            {it.line}
+          </Text>
+        </Stack>
+      ) : (
+        <Heading level={3}>{it.line}</Heading>
+      )}
+      {asksHim(it) ? null : (
+        <Text size="xs" muted>
+          {it.why}
+          {it.ci ? ` · CI ${it.ci}` : ''} · waiting <RelativeTime at={it.at} muted />
+        </Text>
+      )}
+      {it.unblocks && !asksHim(it) ? (
         <Text size="xs" tone="accent">
           Unblocks: {it.unblocks}
           {it.stage ? ` (${it.stage} stage)` : ''}
         </Text>
       ) : null}
-      {it.summary ? <Markdown content={it.summary} /> : <Text muted>No memo: ask the CEO.</Text>}
+      {it.summary ? (
+        <Markdown content={it.summary} />
+      ) : asksHim(it) ? null : (
+        <Text muted>No memo: ask the CEO.</Text>
+      )}
       <Actions it={it} />
       {it.links.length ? (
         <Stack gap="xs">
@@ -349,7 +420,80 @@ function CardAction({ it, primary }: { it: Item; primary: boolean }) {
   )
 }
 
+/** A board task's first line: what he does, verb first. */
+const youLine = (it: Item) => `You: ${it.action || it.line.replace(/^you:\s*/i, '')}`
+/** Its second line: minutes, what it unblocks, how long it waits. */
+const factsOf = (it: Item) =>
+  [it.minutes ? `${it.minutes} min` : '', it.unblocks, it.at ? `waiting ${span(Date.now() - it.at)}` : '']
+    .filter(Boolean)
+    .join(' · ')
+/** Where it lives, small and grey: the task, its repo, its PR when one is linked. */
+const whereOf = (it: Item) => {
+  const pr = it.links.map((l) => /\/pull\/(\d+)/.exec(l.url)?.[1]).find(Boolean)
+  return [short(it.ref), it.repo || it.product, pr && !short(it.ref).includes(`#${pr}`) ? `#${pr}` : '']
+    .filter(Boolean)
+    .join(' · ')
+}
+
+/**
+ * A board task that waits for him (KIT-30): what he does, nothing else. Line 1 large, "You:" and the action;
+ * line 2 small, minutes, what it unblocks, the wait, and where it lives on the right. Open (the description's
+ * first link) and Done lead; Answer and the memo are quiet.
+ */
+function TaskCard({ it }: { it: Item }) {
+  const first = it.links[0]
+  const words = doneWords(it)
+  return (
+    <Card>
+      <Stack gap="xs">
+        <Heading level={2}>{youLine(it)}</Heading>
+        <Row justify="between" gap="sm" align="start">
+          <Text size="xs" muted>
+            {factsOf(it)}
+          </Text>
+          <Text size="xs" muted>
+            {whereOf(it)}
+          </Text>
+        </Row>
+        <Row gap="xs" wrap>
+          {first ? (
+            <Button size="sm" icon="open-external" onPress={() => shell.openExternal(first.url)}>
+              Open
+            </Button>
+          ) : null}
+          {words ? (
+            <DoneButton it={it} />
+          ) : (
+            <Button size="sm" tone="success" icon="next" onPress={() => set(openId, it.id)}>
+              Answer
+            </Button>
+          )}
+          {read(confirming) === `done:${it.id}` ? (
+            <Button size="sm" variant="ghost" onPress={() => set(confirming, '')}>
+              Cancel
+            </Button>
+          ) : null}
+          {words ? (
+            <Button size="sm" variant="ghost" onPress={() => set(openId, it.id)}>
+              Answer
+            </Button>
+          ) : null}
+          <Button size="sm" variant="ghost" onPress={() => set(openId, it.id)}>
+            Read the memo
+          </Button>
+        </Row>
+        {read(outcome)[it.id] ? (
+          <Text size="xs" tone={read(outcome)[it.id].ok ? 'success' : 'danger'}>
+            {read(outcome)[it.id].message}
+          </Text>
+        ) : null}
+      </Stack>
+    </Card>
+  )
+}
+
 function CardView({ it, primary }: { it: Item; primary: boolean }) {
+  if (asksHim(it)) return <TaskCard it={it} />
   return (
     <Card title={`${it.ref} · ${it.product}`} description={it.line}>
       <Stack gap="xs">
@@ -408,7 +552,7 @@ function LaneRows({ rows, lane }: { rows: Item[]; lane: Lane }) {
           {rest.map((it) => (
             <ListItem
               key={it.id}
-              title={`${it.ref} · ${it.line}`}
+              title={asksHim(it) ? `${youLine(it)} · ${short(it.ref)}` : `${it.ref} · ${it.line}`}
               description={`${it.unblocks}${it.stage ? ` · ${it.stage}` : ''}`}
               onPress={() => set(openId, it.id)}
             />

@@ -40,6 +40,26 @@ MB-681 adds the board's `You:` tasks and agent asks (`herdr-projects list --json
 and feedback buttons, the status bar count, cached rows first, and `sshHost` (run the commands on the mini
 from another Mac). Groups and ranking: the company repo's docs/orca.md, "Panels".
 
+## A board task that waits for him (KIT-30)
+
+A You: task (title starts "You:", no agent on it) and an agent's ask (blocked, kind question, permission or auth)
+are never approved here: agent-kit's review list holds them as `needs`, and the worker shows the board's own row
+for them (it knows the agent and the description). Their card says only what he does:
+
+- line 1, large: "You:" and one action, verb first, from the board's msg in the run rules' shape
+  (`<minutes> min: <verb> <what>`, `rules/decision-memo.md`, "The ask line"), else the description's `Ask:` line,
+  else the title;
+- line 2, small: minutes, what it unblocks, how long it waits; the task, its repo and PR on the right;
+- buttons: Open (the description's first link) and Done lead, Answer and Read the memo are quiet. A permission
+  has Grant it in place of Done; an agent's question has Answer in its place.
+
+An Orca worktree marked "Needs you: …" (run rules step 7) gets the same card; its Answer starts a fresh agent in
+that worktree with his words.
+
+Done: a You: task is reported done on the board and the CEO inbox gets a line; an agent hears "done, carry on"
+(a permission: "Yes, go ahead."). Answer: a You: task gets his words appended to its description
+(`herdr-projects describe`) and the CEO inbox a line; an agent gets them with `herdr-projects tell`.
+
 ## Repos and refresh
 
 With `repos` in the company's `orca` block (`agent-kit.config.json`), the panel and the status bar count show

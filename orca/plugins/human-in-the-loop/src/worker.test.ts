@@ -2,7 +2,7 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { applyHq } from './config'
 import { orcaPrompt, orcaRows } from './orca-rows'
-import { boardRows, linksIn, order, toRows } from './rows'
+import { actionOf, askLine, boardRows, linksIn, order, toRows } from './rows'
 import { activateWith, type Run } from './worker'
 
 // What agent-kit orca install writes for this company; the plugin reads the owner and the ref prefix from it.
@@ -253,49 +253,259 @@ test('done on a You: task reports it done on the board and writes the CEO inbox 
   await worker.deactivate()
 })
 
-test('feedback: a You: task goes to the CEO inbox, an ask to the agent with tell', async () => {
+test('answer: a You: task gets his words in its description and a CEO inbox line, an ask a tell', async () => {
   const calls: string[][] = []
   const lines: string[] = []
-  const run: Run = async (_f, args) => {
+  const run: Run = async (f, args) => {
+    if (f === '/bin/cat') return JSON.stringify({ description: 'You: clicks\n\nAsk: 4 clicks.' })
     calls.push(args)
     return args[0] === 'list' ? '[]' : ''
   }
   const worker = await mountWorker(
     {
       default: (o: Parameters<typeof activateWith>[0]) =>
-        activateWith(o, run, async (_f, l) => void lines.push(l)),
+        activateWith(o, run, async (_f, l) => void lines.push(l), () => new Date('2026-12-03T09:00:00Z')),
     },
-    { host: mockHost({}) },
+    { host: mockHost({ settings: { boardPath: '/board' } }) },
   )
-  assert.equal(
-    (
-      await worker.request('task.feedback', {
-        task: 'maelstrom/600',
-        kind: 'you',
-        title: 't',
-        text: ' ',
-      })
-    ).ok,
-    false,
+  const answer = (task: string, kind: 'you' | 'ask', text: string) =>
+    worker.request('task.answer', { task, kind, title: 't', text })
+  assert.equal((await answer('maelstrom/490', 'you', ' ')).ok, false)
+  assert.equal((await answer('x; rm', 'you', 'hi')).ok, false)
+  const r = await answer('maelstrom/490', 'you', 'skipped part C')
+  assert.equal(r.ok, true)
+  assert.deepEqual(
+    calls.find((c) => c[0] === 'describe'),
+    [
+      'describe',
+      'maelstrom/490',
+      'You: clicks\n\nAsk: 4 clicks.\n\nAnswer from Christoph (2026-12-03, Orca): skipped part C',
+    ],
   )
-  await worker.request('task.feedback', {
-    task: 'maelstrom/600',
-    kind: 'you',
-    title: 't',
-    text: 'use the other account',
-  })
   assert.match(lines[0], /"event":"feedback"/)
-  assert.equal(calls.filter((c) => c[0] === 'tell').length, 0)
-  await worker.request('task.feedback', {
-    task: 'maelstrom/427',
-    kind: 'ask',
-    title: 't',
-    text: 'here is the login',
-  })
+  assert.match(lines[0], /answered/)
+  assert.equal(calls.filter((c) => c[0] === 'tell' || c[0] === 'report').length, 0)
+  await answer('maelstrom/427', 'ask', 'here is the login')
   assert.deepEqual(
     calls.find((c) => c[0] === 'tell'),
     ['tell', 'maelstrom/427', 'Christoph: here is the login'],
   )
+  await worker.deactivate()
+})
+
+test('answer on a You: task whose description cannot be read writes nothing', async () => {
+  const calls: string[][] = []
+  const run: Run = async (f, args) => {
+    if (f === '/bin/cat') throw new Error('No such file')
+    calls.push(args)
+    return '[]'
+  }
+  const worker = await mountWorker(
+    { default: (o: Parameters<typeof activateWith>[0]) => activateWith(o, run, async () => {}) },
+    { host: mockHost({}) },
+  )
+  const r = await worker.request('task.answer', { task: 'maelstrom/490', kind: 'you', title: 't', text: 'x' })
+  assert.equal(r.ok, false)
+  assert.equal(calls.filter((c) => c[0] === 'describe').length, 0)
+  await worker.deactivate()
+})
+
+// MB-490 as the board and the review list showed it on 2026-12-03: a You: task blocked with kind question.
+const MB490_DESC = [
+  'You: Search Console: request indexing for 4 wave.dance pages',
+  '',
+  'Ask: 4 Request indexing clicks for wave.dance (3 minutes). Mark done, or write which part you skipped.',
+  '',
+  'Why it matters: 8 of 9 pages are not indexed.',
+  '1. https://search.google.com/search-console/inspect?resource_id=sc-domain%3Awave.dance&id=https%3A%2F%2Fwave.dance%2Ffree-live-wallpaper-mac%2F',
+  '2. https://search.google.com/search-console/inspect?resource_id=sc-domain%3Awave.dance&id=https%3A%2F%2Fwave.dance%2Flive-wallpaper-mac%2F',
+  'In https://search.google.com/search-console : Add property.',
+].join('\n')
+const MB490_BOARD = {
+  id: 'maelstrom/490',
+  state: 'blocked',
+  kind: 'question',
+  title: 'You: 3 console clicks: Validate fix, PerplexityBot, 4…',
+  msg: '3 min: Request indexing for 4 wave.dance pages (links inside)',
+  stage: 'asks',
+  description: MB490_DESC,
+}
+const MB490_NEEDS = {
+  id: 'maelstrom/490',
+  key: 'MB-490',
+  repo: 'maelstrom',
+  kind: 'needs',
+  asks: true,
+  title: MB490_BOARD.title,
+  description: MB490_DESC,
+  line: MB490_BOARD.msg,
+  why: [`asks you: ${MB490_BOARD.msg}`],
+  summary: '',
+  links: [],
+  at: 20,
+}
+
+test('MB-490, a You: task blocked with a question, is a do-item: its Ask line, its links, no approve', () => {
+  const [row] = boardRows([MB490_BOARD], new Set())
+  assert.equal(row.kind, 'you')
+  assert.equal(row.group, 'do')
+  assert.equal(row.canApprove, false)
+  assert.equal(row.unblocks, 'Lets the CEO carry on with the next step')
+  assert.equal(row.ask, '4 Request indexing clicks for wave.dance (3 minutes). Mark done, or write which part you skipped.')
+  assert.equal(row.line, '3 console clicks: Validate fix, PerplexityBot, 4…')
+  assert.deepEqual(
+    row.links.map((l) => l.label),
+    ['search.google.com · free-live-wallpaper-mac', 'search.google.com · live-wallpaper-mac', 'search.google.com · search-console'],
+  )
+  // The review list's own row for it (kind needs) is no approve either, and reads the same.
+  const [needs] = toRows({ items: [MB490_NEEDS] })
+  assert.equal(needs.kind, 'you')
+  assert.equal(needs.group, 'do')
+  assert.equal(needs.canApprove, false)
+  assert.equal(needs.task, 'maelstrom/490')
+  assert.equal(needs.ask, row.ask)
+  assert.equal(/Merges|frees its agent/.test(needs.unblocks), false)
+  assert.equal(needs.links.length, 3)
+})
+
+test("needs rows: an agent's question, permission and login keep their kind; none is approved here", () => {
+  const rows = toRows({
+    items: [
+      { ...MB490_NEEDS, id: 'maelstrom/1', title: 'fix: x', app: 'claude', why: ['asks you: which one'] },
+      { ...MB490_NEEDS, id: 'maelstrom/2', title: 'chore: y', why: ['needs your OK: delete branches'] },
+      { ...MB490_NEEDS, id: 'maelstrom/3', title: 'fix: z', why: ['needs a login or a key from you: the key'] },
+      { ...MB490_NEEDS, id: 'maelstrom/4', title: 'You: post replies', app: 'claude', why: ['asks you: post'] },
+    ],
+  })
+  assert.deepEqual(
+    rows.map((r) => [r.kind, r.group, r.canApprove]),
+    [
+      ['ask', 'decide', false],
+      ['permission', 'approve', false],
+      ['auth', 'do', false],
+      ['ask', 'decide', false],
+    ],
+  )
+})
+
+test('board rows: each kind of ask, and a You: task an agent works on is that agent\'s ask', () => {
+  const rows = boardRows(
+    [
+      { id: 'm/1', state: 'blocked', kind: 'question', stage: 'asks', title: 'fix: a', app: 'claude' },
+      { id: 'm/2', state: 'blocked', kind: 'permission', stage: 'asks', title: 'fix: b', app: 'claude' },
+      { id: 'm/3', state: 'blocked', kind: 'auth', stage: 'asks', title: 'fix: c', app: 'claude' },
+      { id: 'm/4', state: 'blocked', kind: 'question', stage: 'asks', title: 'You: post 5 replies', app: 'claude' },
+      { id: 'm/5', state: 'working', stage: 'working', title: 'You: an agent at work', app: 'claude' },
+      { id: 'm/6', state: 'idle', stage: 'todo', title: 'You: renew the token', description: 'no ask line' },
+    ],
+    new Set(),
+  )
+  assert.deepEqual(
+    rows.map((r) => [r.task, r.kind, r.group, r.ask ?? '']),
+    [
+      ['m/1', 'ask', 'decide', ''],
+      ['m/2', 'permission', 'approve', ''],
+      ['m/3', 'auth', 'do', ''],
+      ['m/4', 'ask', 'decide', ''],
+      ['m/6', 'you', 'do', ''],
+    ],
+  )
+})
+
+// MB-427 as the board holds it on 2026-12-03: an agent waits for his login, its msg in the run rules' shape.
+const MB427_BOARD = {
+  id: 'maelstrom/427',
+  state: 'blocked',
+  kind: 'auth',
+  app: 'claude',
+  title: 'chore(wavedance): sandbox licence for dev builds on the mini',
+  msg: '5 min: on sandbox.polar.sh (org cbiering) raise the wavedance License Keys activation limit to 5',
+  stage: 'asks',
+  description: "Christoph said OK (2026-11-18, MB-350): run the Polar SANDBOX checkout …",
+}
+
+test('MB-427 and MB-490 as they are now: You: and one action, verb first, with its minutes', () => {
+  const [mb427, mb490] = boardRows([MB427_BOARD, MB490_BOARD], new Set())
+  assert.equal(mb427.kind, 'auth')
+  assert.equal(mb427.group, 'do')
+  assert.equal(mb427.action, 'Raise the wavedance License Keys activation limit to 5 on sandbox.polar.sh (org cbiering)')
+  assert.equal(mb427.minutes, 5)
+  assert.equal(mb490.kind, 'you')
+  assert.equal(mb490.action, 'Request indexing for 4 wave.dance pages')
+  assert.equal(mb490.minutes, 3)
+  assert.match(mb490.links[0].url, /^https:\/\/search\.google\.com\/search-console\/inspect/)
+})
+
+test('actionOf: agent talk is no action; the Ask line, then the title stand in', () => {
+  // MB-427's msg before the run rules said how to write one.
+  const parked = actionOf(
+    "Parked: sandbox.polar.sh benefit activation limit needs Christoph's sandbox login (back in ~5 days); see closing note",
+    '',
+    'chore(wavedance): sandbox licence for dev builds on the mini',
+    'auth',
+  )
+  assert.equal(parked.action, 'Give the login or key for sandbox licence for dev builds on the mini')
+  assert.deepEqual(actionOf('', '2 min: create the code in Polar.', 'You: x'), { action: 'Create the code in Polar', minutes: 2 })
+  assert.deepEqual(actionOf('', '', 'You: renew the Polar token (5 min)'), { action: 'Renew the Polar token (5 min)', minutes: 5 })
+  assert.deepEqual(actionOf('Post 5 Reddit replies', '', 'You: x'), { action: 'Post 5 Reddit replies' })
+})
+
+test("an agent's need is no action; what follows its colon is, else he provides the thing", () => {
+  // MB-555, MB-637 and MB-646 as the board holds them on 2026-12-03.
+  assert.equal(
+    actionOf("Need AgentMail: widen the main .env key's scope to inbox@example.org", '', 'fix(mail): x', 'auth').action,
+    "Widen the main .env key's scope to inbox@example.org",
+  )
+  assert.equal(
+    actionOf('Need the Notion MCP in a new session to push the 4 reviewed X drafts (committed on the branch)', '', 'docs: x', 'auth').action,
+    'Provide the Notion MCP in a new session to push the 4 reviewed X drafts (committed on the branch)',
+  )
+  assert.equal(
+    actionOf('Need an Anthropic API key and your OK on about 1 USD to fill the brain', '', 'spec: x', 'auth').action,
+    'Provide an Anthropic API key and your OK on about 1 USD to fill the brain',
+  )
+  const rows = boardRows(
+    [{ id: 'maelstrom/646', state: 'blocked', kind: 'auth', app: 'claude', stage: 'asks', title: 'spec(ops): brain', msg: 'Need an API key' }],
+    new Set(),
+  )
+  assert.equal(/^Need/.test(rows[0].action ?? ''), false)
+})
+
+test("an Orca worktree's 'Needs you:' is a You: card's action, with its minutes", () => {
+  const [row] = orcaRows(
+    [{ path: '/o/m/lic', displayName: 'lic', repoId: 'R1', workspaceStatus: 'todo', comment: 'Needs you: 5 min: raise the licence limit to 5 on sandbox.polar.sh' }],
+    REPOS,
+    {},
+  )
+  assert.equal(row.kind, 'question')
+  assert.equal(row.canApprove, false)
+  assert.equal(row.action, 'Raise the licence limit to 5 on sandbox.polar.sh')
+  assert.equal(row.minutes, 5)
+})
+
+test('askLine: the first Ask: line, bold or not; none without one', () => {
+  assert.equal(askLine('x\n**Ask:** pick one.\nAsk: later'), 'pick one.')
+  assert.equal(askLine('- Ask: two clicks'), 'two clicks')
+  assert.equal(askLine('Task: no'), '')
+})
+
+test('a read: the board row replaces the review list\'s needs row of the same task', async () => {
+  const run: Run = async (f, args) => {
+    if (f.endsWith('herdr-projects')) return JSON.stringify([{ ...MB490_BOARD, description: undefined }])
+    if (f === '/bin/cat') return JSON.stringify({ description: MB490_DESC, at: 30 })
+    if (args[2] === 'list') return JSON.stringify({ items: [MB490_NEEDS, LIST.items[0]], errors: [] })
+    return ''
+  }
+  const worker = await mountWorker(activate(run), {
+    host: mockHost({ settings: { repoPath: '/repo', nodePath: '/node', boardPath: '/b' } }),
+  })
+  const snap = await worker.request('review.list', { fresh: true })
+  const mine = snap.rows.filter((r) => r.task === 'maelstrom/490')
+  assert.equal(mine.length, 1)
+  assert.equal(mine[0].id, 'task:maelstrom/490')
+  assert.equal(mine[0].kind, 'you')
+  assert.equal(mine[0].canApprove, false)
+  assert.equal(snap.rows.find((r) => r.id === 'maelstrom/671')?.canApprove, true)
   await worker.deactivate()
 })
 

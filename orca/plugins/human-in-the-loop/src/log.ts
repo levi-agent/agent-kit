@@ -8,12 +8,23 @@ import type { LogEntry, Row } from './protocol'
  * `rows` are every row of a complete read. Pass `complete: false` when a source failed or only
  * partly answered: rows may be missing then, so nothing closes (it would be a false close).
  */
+/**
+ * One ask under every id it had: a board task the review list held (`maelstrom/490`) is the same ask as the
+ * board's own row for it (`task:maelstrom/490`, since KIT-30), so the id change closes nothing.
+ */
+const askKey = (id: string) => id.replace(/^task:/, '')
+
 export function updateLog(log: LogEntry[], rows: Row[], now: number, complete: boolean): LogEntry[] {
-  const open = new Map(log.filter((e) => !e.closed).map((e) => [e.id, e]))
-  const seen = new Set(rows.map((r) => r.id))
-  const next = log.map((e) => (!e.closed && complete && !seen.has(e.id) ? { ...e, closed: now } : e))
+  const open = new Map(log.filter((e) => !e.closed).map((e) => [askKey(e.id), e]))
+  const seen = new Map(rows.map((r) => [askKey(r.id), r.id]))
+  const next = log.map((e) => {
+    if (e.closed) return e
+    const id = seen.get(askKey(e.id))
+    if (id) return id === e.id ? e : { ...e, id }
+    return complete ? { ...e, closed: now } : e
+  })
   for (const r of rows) {
-    if (open.has(r.id)) continue
+    if (open.has(askKey(r.id))) continue
     next.push({
       id: r.id,
       ref: r.ref,

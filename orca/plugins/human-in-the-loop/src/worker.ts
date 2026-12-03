@@ -9,7 +9,7 @@ import { ORCA_ID, orcaPrompt, orcaRows } from './orca-rows'
 import { COMPANY, loadCompany } from './config'
 import { arrivalHours, heat, results, updateLog } from './log'
 import type { ActionResult, LogEntry, ProductStage, Row, Snapshot } from './protocol'
-import { type BoardTask, boardRows, inScope, order, partialOf, toRows } from './rows'
+import { type BoardTask, TASK_KINDS, boardRows, inScope, order, partialOf, toRows } from './rows'
 import { stagesOf, withStages } from './stages'
 
 const LAST = 'last'
@@ -279,19 +279,23 @@ export function activateWith(
       let snap: Snapshot
       try {
         const data = JSON.parse(await kit(['list', '--json'], 90_000))
-        const reviewRows = toRows(data)
-        const own = await orcaOf(reviewRows.filter((r) => r.kind === 'pr'))
+        const listed = toRows(data)
+        const own = await orcaOf(listed.filter((r) => r.kind === 'pr'))
         const partial = [...(own.error ? [own.error] : []), ...partialOf(data)]
-        // The board's own asks: a failure here is a partial read, not a failed one.
+        // The board's own asks: a failure here is a partial read, not a failed one. A task the review list
+        // holds as a spec, design or result stays its row; one it holds as "needs you" gets the board's row,
+        // which knows whether an agent works on it and what its description asks.
         let board: Snapshot['rows'] = []
         try {
           board = boardRows(
             await boardTasks(),
-            new Set(reviewRows.map((r) => r.task).filter(Boolean)),
+            new Set(listed.filter((r) => !TASK_KINDS.has(r.kind)).map((r) => r.task).filter(Boolean)),
           )
         } catch (e) {
           partial.push(`work board: ${e instanceof Error ? e.message : String(e)}`)
         }
+        const onBoard = new Set(board.map((r) => r.task))
+        const reviewRows = listed.filter((r) => !(TASK_KINDS.has(r.kind) && onBoard.has(r.task)))
         const stages = await stagesRead(partial)
         const rows = withStages(order([...own.rows, ...reviewRows, ...board]), stages)
         // A source that failed or answered in part may hide rows: nothing closes then.
@@ -404,15 +408,27 @@ export function activateWith(
       'Told the agent: done, carry on.',
     )
   })
-  orca.panels.handle('task.feedback', async ({ task, kind, title, text }) => {
+  /** A task's description as its task.json holds it now (the board has no command that prints it alone). */
+  const descriptionOf = async (task: string): Promise<string> => {
+    const { board: dir } = await settingsOf(orca)
+    const [repo, n] = task.split('/')
+    const file = JSON.parse(await run('/bin/cat', [`${dir}/tasks/${repo}/${n}/task.json`], dir, 5_000))
+    return String(file?.description ?? '')
+  }
+  orca.panels.handle('task.answer', async ({ task, kind, title, text }) => {
     const words = text.trim()
     if (!TASK.test(task)) return { ok: false, message: 'Not a board task id.' }
-    if (!words) return { ok: false, message: 'Write the feedback first.' }
+    if (!words) return { ok: false, message: 'Write your answer first.' }
     if (kind === 'you')
-      return finish(
-        () => inbox({ task, event: 'feedback', title, msg: `${COMPANY.owner} on "${title}": ${words}` }),
-        'Sent to the CEO inbox.',
-      )
+      // A You: task has no agent to tell: his words go into the task itself, and the CEO hears of them.
+      return finish(async () => {
+        const day = now().toISOString().slice(0, 10)
+        const desc = (await descriptionOf(task)).trimEnd()
+        const answer = `Answer from ${COMPANY.owner} (${day}, Orca): ${words}`
+        await board(['describe', task, desc ? `${desc}\n\n${answer}` : answer])
+        await inbox({ task, event: 'feedback', title, msg: `${COMPANY.owner} answered "${title}": ${words}` })
+        return ''
+      }, 'Your answer is in the task; the CEO is told.')
     return finish(() => board(['tell', task, `${COMPANY.owner}: ${words}`]), "Sent to the task's agent.")
   })
 

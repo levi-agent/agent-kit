@@ -4,8 +4,20 @@ export interface Row {
   id: string
   /** What the row is called: `MB-671`, `MB-671 #779`, `leverage#1866`. */
   ref: string
-  /** spec, design, result, plan, stuck, pr, or from the board: you (a You: task), ask (an agent asked). */
+  /**
+   * spec, design, result, plan, stuck, pr, or a board task that waits for him: you (a You: task, no agent),
+   * ask (an agent's question), permission (an agent waits for his OK), auth (an agent waits for a login or key).
+   */
   kind: string
+  /** A You: task's own ask (its description's `Ask:` line), shown when the task is opened. */
+  ask?: string
+  /**
+   * A board task's one action for him, verb first ("Request indexing for 4 wave.dance pages"): the card's first
+   * line, after "You:". From the board's msg (`<minutes> min: <verb> <what>`), else the Ask line, else the title.
+   */
+  action?: string
+  /** The minutes his step takes, when the msg, the Ask line or the title says. */
+  minutes?: number
   /** decide (his answer or yes starts work), approve (merge it, on GitHub or here), do (a step only he can take). */
   group: 'decide' | 'approve' | 'do'
   /** What his action unblocks, one short line. */
@@ -100,8 +112,11 @@ declare module 'orca' {
       input: { task: string; kind: 'you' | 'ask'; title: string; text?: string }
       output: ActionResult
     }
-    /** Feedback on a board task: a message to its agent, or the CEO inbox for a You: task. */
-    'task.feedback': {
+    /**
+     * His answer on a board task: a You: task gets it written into its description (the board's describe) and a
+     * line in the CEO inbox; an agent's ask gets it as a message (the board's tell).
+     */
+    'task.answer': {
       input: { task: string; kind: 'you' | 'ask'; title: string; text: string }
       output: ActionResult
     }

@@ -128,6 +128,19 @@ rows can post."). A heading `## Needs you` (or his name) with a list below it wo
 lists every such task and PR with that sentence as its reason, and every task blocked on a question to him; one
 "Needs you" further down a note is enough, but the top is where he reads it.
 
+**The ask line.** When a task stops on him (`herdr-projects report <id> --state blocked --kind question|permission|auth
+--msg …`, Orca's `--comment "Needs you: …"`, a You: task's `Ask:` line), that one line is what his Human in the loop
+card shows as "You: …", so it is the thing he does, in this shape:
+
+```text
+<minutes> min: <verb> <what>
+```
+
+`5 min: raise the wavedance License Keys activation limit to 5 on sandbox.polar.sh (org cbiering)`,
+`3 min: request indexing for 4 wave.dance pages`. Verb first, one action, where to do it; the steps and the
+links go in the description or the note (the card's Open button is the description's first link). No agent
+talk in it: not "Parked", not "needs the owner's login", not "see closing note", not what you tried.
+
 ```markdown
 ## Ask
 Approve: the merge gate keeps your approval when main is merged into a waiting PR.

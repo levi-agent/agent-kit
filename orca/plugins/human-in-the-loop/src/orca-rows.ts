@@ -4,7 +4,7 @@
 // reads `orca worktree list`, `orca repo list` and the notes and passes them in.
 import { COMPANY } from './config'
 import type { Row } from './protocol'
-import { placeOf } from './rows'
+import { actionOf, placeOf } from './rows'
 
 type Json = Record<string, unknown>
 
@@ -60,6 +60,8 @@ export function orcaRows(
     const prUrl = pr ? `https://github.com/${slug}/pull/${pr}` : ''
     const waiting = prUrl ? prs.find((p) => p.links.some((l) => l.url === prUrl)) : undefined
     const note = notes[name]
+    // "Needs you: 5 min: raise the limit …" (the run rules' ask line): the card's "You: …" and its minutes.
+    const ask = k.kind === 'question' ? actionOf(k.line, '', name, 'ask') : null
     out.push({
       id: `${ORCA_ID}${path}`,
       ref: pr ? `${name} #${pr}` : name,
@@ -76,6 +78,7 @@ export function orcaRows(
       product: slug.split('/')[1] ?? '',
       repo: slug.split('/')[1] ?? '',
       line: k.line,
+      ...(ask ?? {}),
       why: k.why,
       summary: note?.text ?? '',
       links: prUrl ? [{ url: prUrl, label: 'Pull request' }] : [],
