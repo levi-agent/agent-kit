@@ -1,6 +1,28 @@
 # Human in the loop
 
-The Orca sidebar panel that shows what waits for the owner (agent-kit `docs/orca.md`). Company values (owner, ref prefix, board, stage command) come from `~/.orca-hq/config.json`, written by `agent-kit orca install`.
+The Orca sidebar panel that shows what waits for the owner (agent-kit `docs/orca.md`). Company values (owner, ref prefix, board, stage command, the CEO) come from `~/.orca-hq/config.json`, written by `agent-kit orca install` on the Orca host (the mini). Another Mac reads the mini's copy over ssh ("On a MacBook" below).
+
+## On a MacBook
+
+Install the plugin from the catalog, set two settings, nothing else: no checkout, no `agent-kit` command, no
+config file.
+
+1. `orca plugin catalog add biering/agent-kit` and `orca plugin install biering.human-in-the-loop` (each
+   asks once: run it again with `--approve <fingerprint>` as printed). Git needs credentials for the
+   private kit repository: `gh auth setup-git`.
+2. Orca, Settings, Plugins, Human in the loop: "Run on another Mac over ssh" (`sshHost`) = the mini's ssh
+   name (`user@mini` over Tailscale, key login) and "Company checkout" (`repoPath`) = the checkout's path on
+   the mini.
+
+Every command then runs on the mini over ssh, and the worker reads the mini's HQ config the same way
+(`cat ~/.orca-hq/config.json`), at most every 5 minutes. It keeps the last copy in plugin storage (`hq`) and
+uses it while the mini cannot be reached, trying again after a minute. Order, last wins: neutral defaults,
+a local `~/.orca-hq/config.json` if one is there, the mini's HQ config, the plugin settings. `sshHost` comes
+only from this Mac (a setting or its own file). Orca updates the plugin itself (startup and every 6 hours),
+and a new field in the mini's config (the `ceo` block) arrives within 5 minutes, so the MacBook needs no
+command to stay current.
+
+## How it is built
 
 - `src/worker.ts` runs on the Orca host (the mini). It reads two sources: agent-kit's review list
   (`node vendor/agent-kit/bin/agent-kit.mjs review list --json` in `repoPath`: herdr board specs and
@@ -16,7 +38,7 @@ The Orca sidebar panel that shows what waits for the owner (agent-kit `docs/orca
   changed files, he approves as himself) and keeps "2. Approve and merge" off until a Refresh shows GitHub
   has his approval. The plugin never posts a GitHub review.
 - `src/facts.ts`, `src/handoff.ts`: who holds a task and how it got there ("Whose turn it is" below).
-- `src/config.ts`: the `COMPANY` object with neutral defaults, filled from the HQ config by `loadCompany` (settings still win).
+- `src/config.ts`: the `COMPANY` object with neutral defaults, filled from the HQ config (this Mac's file and, with `sshHost`, the host's: `mergeHq`); settings still win. `src/hq.test.ts` tests the host read.
 - `src/stages.ts`, `src/log.ts`: the stage an ask unblocks (from `pnpm loop stages`) and the open/close log with the last-looked mark (MB-702); pure, tested in `src/lanes.test.ts`.
 - `src/fixtures.ts`: a busy and an empty day at a made-up company, for the tests and the panel shots.
 - `src/rows.ts`, `src/orca-rows.ts`: pure mapping from the sources to `Row`s (`src/protocol.ts`).

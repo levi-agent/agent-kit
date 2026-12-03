@@ -38,7 +38,7 @@ Each repo's `agent-kit.config.json` gets an `orca` block (all keys optional; the
 `agent-kit orca install` turns it into the machine's HQ config, `~/.orca-hq/config.json`. The plugins read
 their company from that file at run time (plugin settings in Orca still win), which is why one plugin build,
 shipped through one catalog, serves every company. One HQ per Mac: the file names the repo checkout on that
-Mac.
+Mac. A MacBook needs no file: Human in the loop reads the mini's over ssh ("The MacBook" below).
 
 ## Setting up an HQ (a new Mac mini, or Leverage's)
 
@@ -105,13 +105,28 @@ and point `REPO_URL` in `src/lib/orca-catalog.mjs` at it.
 
 ## The MacBook
 
-Add nothing by hand except what Orca needs from you: on the MacBook, with the repo and its vendored kit
-checked out, run `agent-kit orca install`. For the HITL panel to read the mini's board, set `orca.ssh`
-(for example `user@mini` over Tailscale) in the MacBook's config, or the plugin's "Run on another Mac over
-ssh" setting; the paths are then the mini's paths. Everything the panel reads then comes from the mini:
-the review list, the board, its task records and Orca's agents there (`orca worktree ps`). The two theme
-colours a frame does not get from Orca (amber, blue) are read on the MacBook, from the theme this
-install built.
+The MacBook runs only Human in the loop, reading the mini. It needs no checkout, no `agent-kit` command
+and no HQ config file, and nothing to keep current: Orca updates the plugin from the catalog (startup and
+every 6 hours), and the plugin reads the company settings from the mini.
+
+1. Install the plugin from the catalog: `orca plugin catalog add biering/agent-kit`, then
+   `orca plugin install biering.human-in-the-loop` (each prints `approval_required` with a fingerprint
+   the first time: run it again with `--approve <fingerprint>`). Git needs credentials for the private
+   kit repository: `gh auth setup-git`.
+2. Orca, Settings, Plugins, Human in the loop: "Run on another Mac over ssh" (`sshHost`) = the mini's ssh
+   name (for example `user@mini` over Tailscale; key login, no password prompt) and "Company checkout"
+   (`repoPath`) = the checkout's path on the mini.
+
+The worker then reads the mini's HQ config over ssh (`cat ~/.orca-hq/config.json` in a non-login shell,
+Homebrew put on its PATH like every other command), at most every 5 minutes, and keeps the last copy in
+plugin storage; while the mini cannot be reached it uses that copy (and tries again after a minute). So
+a field the mini's `agent-kit orca install` adds, such as the `ceo` block, reaches the MacBook by itself.
+Which value wins: a plugin setting, then the mini's HQ config, then a local `~/.orca-hq/config.json` if
+one is left from before (it can name `sshHost`; the mini's config never does). Everything the panel reads
+comes from the mini: the review list, the board, its task records and Orca's agents there
+(`orca worktree ps`). Install only this plugin there: agentsgym and Hindsight read the mini's own key and
+Keychain item. The two theme colours a frame does not get from Orca (amber, blue) come from a theme built
+on that Mac; without one the panel uses the kit's defaults.
 
 ## herdr to Orca
 

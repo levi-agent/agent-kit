@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "human-in-the-loop",
   "name": "Human in the loop",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Whose turn every task is: the one thing that is next for the owner in full, then a queue (specs, designs and results to approve, agents' questions, the board's You: tasks), beside the tasks agents work on or are stuck on with what the CEO does about each, and what was handed back today. From the work board, Orca's own worktrees and GitHub. Company values come from the HQ config that agent-kit orca install writes.",
   "engines": {
     "orca": ">=1.4.248"
@@ -40,42 +40,42 @@
       {
         "key": "repoPath",
         "title": "Company checkout",
-        "description": "The checkout whose vendored agent-kit reads the review list. Empty: the HQ config (~/.orca-hq/config.json, written by agent-kit orca install).",
+        "description": "The checkout whose vendored agent-kit reads the review list. Empty: the HQ config (with an ssh host, the host's, read over ssh; else ~/.orca-hq/config.json, written by agent-kit orca install).",
         "type": "string",
         "default": ""
       },
       {
         "key": "boardPath",
         "title": "Work board data folder",
-        "description": "The work board's data folder: its bin/herdr-projects lists the You: tasks and agent asks. Empty: the HQ config (~/.orca-hq/config.json, written by agent-kit orca install).",
+        "description": "The work board's data folder: its bin/herdr-projects lists the You: tasks and agent asks. Empty: the HQ config (with an ssh host, the host's, read over ssh; else ~/.orca-hq/config.json, written by agent-kit orca install).",
         "type": "string",
         "default": ""
       },
       {
         "key": "sshHost",
         "title": "Run on another Mac over ssh",
-        "description": "Empty on the Orca host. On another Mac: the host's ssh name (for example user@mini over Tailscale), so the board, GitHub login and checkout there are used; the paths are then the host's paths. Empty: the HQ config (~/.orca-hq/config.json, written by agent-kit orca install).",
+        "description": "Empty on the Orca host. On another Mac: the host's ssh name (for example user@mini over Tailscale), so the board, GitHub login and checkout there are used; the paths and the company settings (its HQ config, read over ssh and kept for when it is away) are then the host's. Empty: sshHost in this Mac's ~/.orca-hq/config.json, if any.",
         "type": "string",
         "default": ""
       },
       {
         "key": "orcaPath",
         "title": "Orca CLI",
-        "description": "The orca binary that lists Orca worktrees and starts their agents. Empty: the HQ config (~/.orca-hq/config.json, written by agent-kit orca install). Else the app bundle.",
+        "description": "The orca binary that lists Orca worktrees and starts their agents. Empty: the HQ config (with an ssh host, the host's, read over ssh; else ~/.orca-hq/config.json, written by agent-kit orca install). Else the app bundle.",
         "type": "string",
         "default": ""
       },
       {
         "key": "notesDir",
         "title": "Orca notes",
-        "description": "Where Orca agents write their closing notes (the epilogue, step 8). Empty: the HQ config (~/.orca-hq/config.json, written by agent-kit orca install).",
+        "description": "Where Orca agents write their closing notes (the epilogue, step 8). Empty: the HQ config (with an ssh host, the host's, read over ssh; else ~/.orca-hq/config.json, written by agent-kit orca install).",
         "type": "string",
         "default": ""
       },
       {
         "key": "nodePath",
         "title": "Node",
-        "description": "The node binary that runs agent-kit. Empty: the HQ config (~/.orca-hq/config.json, written by agent-kit orca install). Else /opt/homebrew/bin/node.",
+        "description": "The node binary that runs agent-kit. Empty: the HQ config (with an ssh host, the host's, read over ssh; else ~/.orca-hq/config.json, written by agent-kit orca install). Else /opt/homebrew/bin/node.",
         "type": "string",
         "default": ""
       }

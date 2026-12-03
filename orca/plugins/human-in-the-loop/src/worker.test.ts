@@ -9,6 +9,9 @@ import { orcaPrompt, orcaRows } from './orca-rows'
 import { actionOf, askLine, boardRows, linksIn, order, toRows } from './rows'
 import { activateWith, type Run } from './worker'
 
+// The tests never read this Mac's own HQ config: they hand in what it says.
+process.env.ORCA_HQ_CONFIG = join(tmpdir(), 'hitl-test-no-hq-config', 'config.json')
+
 // What agent-kit orca install writes for this company; the plugin reads the owner and the ref prefix from it.
 applyHq({
   owner: 'Christoph',

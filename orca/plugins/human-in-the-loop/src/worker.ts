@@ -6,7 +6,7 @@ import { appendFile, readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { ORCA_ID, orcaPrompt, orcaRows } from './orca-rows'
-import { COMPANY, hqConfigPath, loadCompany } from './config'
+import { applyHq, COMPANY, type Hq, hqConfigPath, hqOf, mergeHq, readHq } from './config'
 import { FACTS_SCRIPT, type Facts, NO_FACTS, parseFacts } from './facts'
 import { agentRows, handOfRow, handedRows, historyOf, idleOf, orcaAgentRows, verdictOf } from './handoff'
 import { arrivalHours, heat, results, updateLog } from './log'
@@ -64,19 +64,38 @@ type Settings = {
   notes: string
 }
 
-async function settingsOf(orca: OrcaWorkerApi): Promise<Settings> {
-  await loadCompany()
-  const s = (await orca.settings.get()) as Record<string, unknown>
-  const get = (key: string, fallback: string) =>
-    typeof s[key] === 'string' && s[key] ? (s[key] as string) : fallback
-  return {
-    repo: get('repoPath', COMPANY.defaults.repoPath),
-    node: get('nodePath', COMPANY.defaults.nodePath),
-    board: get('boardPath', COMPANY.defaults.boardPath),
-    ssh:
-      typeof s.sshHost === 'string' && s.sshHost.trim() ? s.sshHost.trim() : COMPANY.defaults.sshHost,
-    orca: get('orcaPath', COMPANY.defaults.orcaPath),
-    notes: get('notesDir', COMPANY.defaults.notesDir),
+/** The ssh host's HQ config file, read by the account's own shell there. */
+const HQ_READ = 'cat "$HOME/.orca-hq/config.json"'
+/** The host's HQ config is read again after this long (a new field arrives within it, without a command). */
+const HQ_MAX_AGE = 5 * 60_000
+/** An unreachable host is tried again after this long; meanwhile the kept copy serves. */
+const HQ_RETRY = 60_000
+/** Plugin storage key of the last copy read from the host: `{ ssh, at, hq }`. */
+const HQ = 'hq'
+
+/** Single-quotes one word for the remote shell. */
+const q = (x: string) => `'${x.replace(/'/g, `'\\''`)}'`
+
+/** Runs a command on `ssh` (the mini) through `localRun`, with Homebrew on the remote PATH. */
+function overSsh(localRun: Run, ssh: string): Run {
+  return (file, args, cwd, timeoutMs) => {
+    // A non-login ssh shell has no Homebrew on PATH: agent-kit needs gh and node there too.
+    const cmd = `PATH=${q(PATH)}:"$PATH"; export PATH; cd ${q(cwd)} && ${[file, ...args].map(q).join(' ')}`
+    return localRun(
+      '/usr/bin/ssh',
+      [
+        '-o',
+        'BatchMode=yes',
+        '-o',
+        'ConnectTimeout=10',
+        '-o',
+        'StrictHostKeyChecking=accept-new',
+        ssh,
+        cmd,
+      ],
+      '/',
+      timeoutMs,
+    )
   }
 }
 
@@ -171,39 +190,73 @@ export function activateWith(
 ): void {
   let reading: Promise<Snapshot> | null = null
 
-  /** Single-quotes one word for the remote shell. */
-  const q = (x: string) => `'${x.replace(/'/g, `'\\''`)}'`
+  // The ssh host's HQ config: read over ssh at most every HQ_MAX_AGE, kept in plugin storage, and that kept
+  // copy used while the host cannot be reached. A MacBook then needs no HQ config file of its own, and a field
+  // the mini's `agent-kit orca install` adds (the ceo block) arrives by itself.
+  let hostMemo: { ssh: string; until: number; hq: Hq | null } | null = null
+  let hostReading: { ssh: string; p: Promise<Hq | null> } | null = null
+  const hostHq = (ssh: string): Promise<Hq | null> => {
+    if (hostMemo?.ssh === ssh && Date.now() < hostMemo.until) return Promise.resolve(hostMemo.hq)
+    if (hostReading?.ssh === ssh) return hostReading.p
+    const p: Promise<Hq | null> = (async () => {
+      const read = await overSsh(localRun, ssh)('/bin/sh', ['-c', HQ_READ], '/', 20_000).then(hqOf, () => null)
+      if (read) {
+        await Promise.resolve(orca.storage.set(HQ, { ssh, at: Date.now(), hq: read } as never)).catch(() => {})
+        hostMemo = { ssh, until: Date.now() + HQ_MAX_AGE, hq: read }
+        return read
+      }
+      const kept = (await orca.storage.get(HQ)) as { ssh?: string; hq?: Hq } | null
+      const hq = kept?.ssh === ssh && kept.hq && typeof kept.hq === 'object' ? kept.hq : null
+      hostMemo = { ssh, until: Date.now() + HQ_RETRY, hq }
+      return hq
+    })().finally(() => {
+      if (hostReading?.p === p) hostReading = null
+    })
+    hostReading = { ssh, p }
+    return p
+  }
+
+  /**
+   * Where to run what. Neutral defaults, then this Mac's HQ config file, then the ssh host's (it wins:
+   * `mergeHq`), then the plugin settings, which win over both. The ssh host itself comes from the plugin
+   * setting or this Mac's file, never from the host. All of it is applied in one step, so a read that runs
+   * beside another never sees half of it.
+   */
+  const settings = async (): Promise<Settings> => {
+    const local = await readHq()
+    const s = (await orca.settings.get()) as Record<string, unknown>
+    const own = typeof s.sshHost === 'string' ? s.sshHost.trim() : ''
+    const fromFile = typeof local?.sshHost === 'string' ? local.sshHost.trim() : ''
+    const ssh = own || fromFile
+    const host = ssh ? await hostHq(ssh) : null
+    applyHq(mergeHq(local, host))
+    const get = (key: string, fallback: string) =>
+      typeof s[key] === 'string' && s[key] ? (s[key] as string) : fallback
+    return {
+      repo: get('repoPath', COMPANY.defaults.repoPath),
+      node: get('nodePath', COMPANY.defaults.nodePath),
+      board: get('boardPath', COMPANY.defaults.boardPath),
+      ssh,
+      orca: get('orcaPath', COMPANY.defaults.orcaPath),
+      notes: get('notesDir', COMPANY.defaults.notesDir),
+    }
+  }
+
   // With an ssh host set (the MacBook: the board, GitHub login and checkout live on the mini) every
   // command runs there over ssh; without one it runs here.
   const run: Run = async (file, args, cwd, timeoutMs) => {
-    const { ssh } = await settingsOf(orca)
+    const { ssh } = await settings()
     if (!ssh) return localRun(file, args, cwd, timeoutMs)
-    // A non-login ssh shell has no Homebrew on PATH: agent-kit needs gh and node there too.
-    const cmd = `PATH=${q(PATH)}:"$PATH"; export PATH; cd ${q(cwd)} && ${[file, ...args].map(q).join(' ')}`
-    return localRun(
-      '/usr/bin/ssh',
-      [
-        '-o',
-        'BatchMode=yes',
-        '-o',
-        'ConnectTimeout=10',
-        '-o',
-        'StrictHostKeyChecking=accept-new',
-        ssh,
-        cmd,
-      ],
-      '/',
-      timeoutMs,
-    )
+    return overSsh(localRun, ssh)(file, args, cwd, timeoutMs)
   }
   const appendOn: Append = async (file, line) => {
-    const { ssh } = await settingsOf(orca)
+    const { ssh } = await settings()
     if (!ssh) return append(file, line)
     await run('/bin/sh', ['-c', 'printf %s "$1" >> "$2"', '_', line, file], '/', 15_000)
   }
 
   const cli = async (args: string[], timeoutMs: number) => {
-    const s = await settingsOf(orca)
+    const s = await settings()
     const out = JSON.parse(await run(s.orca, [...args, '--json'], s.repo, timeoutMs))
     if (out?.ok === false) throw new Error(String(out.error?.message ?? 'orca refused'))
     return out?.result ?? {}
@@ -212,7 +265,7 @@ export function activateWith(
   // Orca's tasks that ask for him. A failure here says so but keeps the other rows.
   const orcaOf = async (prs: Row[]): Promise<{ rows: Row[]; ps: unknown; error: string }> => {
     try {
-      const s = await settingsOf(orca)
+      const s = await settings()
       const [wt, repos, memo, ps] = await Promise.all([
         cli(['worktree', 'list'], 30_000),
         cli(['repo', 'list'], 30_000),
@@ -227,7 +280,7 @@ export function activateWith(
   }
 
   const kit = async (args: string[], timeoutMs: number) => {
-    const { repo, node } = await settingsOf(orca)
+    const { repo, node } = await settings()
     return run(
       node,
       [join(repo, 'vendor/agent-kit/bin/agent-kit.mjs'), 'review', ...args],
@@ -238,7 +291,7 @@ export function activateWith(
 
   /** Every task on the board, as its CLI lists them. */
   const boardList = async (): Promise<BoardTask[]> => {
-    const { board } = await settingsOf(orca)
+    const { board } = await settings()
     const list = JSON.parse(
       await run(`${board}/bin/herdr-projects`, ['list', '--json'], board, 30_000),
     )
@@ -247,13 +300,13 @@ export function activateWith(
 
   /** The board's record of each open task and of those done today (facts.ts), in one run on the host. */
   const boardFacts = async (since: number): Promise<Facts> => {
-    const { board, node } = await settingsOf(orca)
+    const { board, node } = await settings()
     return parseFacts(await run(node, ['-e', FACTS_SCRIPT, board, String(since)], board, 30_000))
   }
 
   /** Open You: tasks and agent asks, each with its description from task.json. */
   const boardTasks = async (list: BoardTask[]): Promise<BoardTask[]> => {
-    const { board } = await settingsOf(orca)
+    const { board } = await settings()
     const open = list.filter(
       (t) =>
         t.state !== 'done' &&
@@ -306,12 +359,12 @@ export function activateWith(
 
   /** Each product's stage, from the loop; read at most hourly, the last good answer when it fails. */
   const stagesRead = async (partial: string[]): Promise<ProductStage[]> => {
-    await loadCompany()
+    await settings()
     if (!COMPANY.stages.command.length) return []
     const cached = (await orca.storage.get(STAGES)) as { at: number; stages: ProductStage[] } | null
     if (cached && Date.now() - cached.at < COMPANY.stages.maxAgeMs) return cached.stages
     try {
-      const { repo, node } = await settingsOf(orca)
+      const { repo, node } = await settings()
       const [script, ...rest] = COMPANY.stages.command
       const stages = stagesOf(JSON.parse(await run(node, [join(repo, script), ...rest], repo, 60_000)))
       await orca.storage.set(STAGES, { at: Date.now(), stages } as never)
@@ -457,11 +510,11 @@ export function activateWith(
   const TASK = /^[a-z0-9-]+\/\d+$/i
   /** The board's CLI: report (his own You: task is done) and tell (a message to the task's agent). */
   const board = async (args: string[]) => {
-    const { board: dir } = await settingsOf(orca)
+    const { board: dir } = await settings()
     return run(`${dir}/bin/herdr-projects`, args, dir, 30_000)
   }
   const inbox = async (e: Parameters<typeof inboxLine>[1]) => {
-    const { board: dir } = await settingsOf(orca)
+    const { board: dir } = await settings()
     await appendOn(`${dir}/ceo-inbox.jsonl`, inboxLine(now(), e))
   }
   const finish = async (work: () => Promise<string>, ok: string): Promise<ActionResult> => {
@@ -503,7 +556,7 @@ export function activateWith(
   })
   /** A task's description as its task.json holds it now (the board has no command that prints it alone). */
   const descriptionOf = async (task: string): Promise<string> => {
-    const { board: dir } = await settingsOf(orca)
+    const { board: dir } = await settings()
     const [repo, n] = task.split('/')
     const file = JSON.parse(await run('/bin/cat', [`${dir}/tasks/${repo}/${n}/task.json`], dir, 5_000))
     return String(file?.description ?? '')

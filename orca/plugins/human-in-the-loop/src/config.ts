@@ -1,7 +1,9 @@
 // Everything company-specific lives here. The values are neutral; `loadCompany` fills them from the
 // machine's HQ config (`~/.orca-hq/config.json`, written by `agent-kit orca install` from the repo's
-// agent-kit.config.json "orca" block), so one plugin serves every company. The code reads nothing else
-// of the kind. Plugin settings (manifest) still win over the HQ config.
+// agent-kit.config.json "orca" block), so one plugin serves every company. With an ssh host set (a
+// MacBook) the worker also reads the host's HQ config over ssh, and it wins over this Mac's file
+// (`mergeHq`): the laptop needs no file of its own. The code reads nothing else of the kind. Plugin
+// settings (manifest) still win over both.
 
 export const COMPANY = {
   /** The owner's first name, as the prompts to agents and the notes to the board say it. */
@@ -56,7 +58,7 @@ export function hqConfigPath(env: Record<string, string | undefined> = process.e
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: a parsed JSON file, checked key by key below
-type Hq = Record<string, any>
+export type Hq = Record<string, any>
 
 /** Merges an HQ config (the parsed file) into COMPANY. Unknown or mistyped keys are ignored. */
 export function applyHq(hq: Hq): void {
@@ -96,13 +98,39 @@ export function applyHq(hq: Hq): void {
   }
 }
 
-/** Reads the HQ config when there is one; a missing or broken file leaves the values as they are. */
-export async function loadCompany(path: string = hqConfigPath()): Promise<void> {
+/** A config file's text as an object, or null when it is not one JSON object. */
+export function hqOf(text: string): Hq | null {
+  try {
+    const v = JSON.parse(text)
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : null
+  } catch {
+    return null
+  }
+}
+
+/** This Mac's HQ config, or null: no file (a MacBook that reads its host's), unreadable or broken. */
+export async function readHq(path: string = hqConfigPath()): Promise<Hq | null> {
   try {
     // Imported here, not at the top: the panel frame (a browser) imports this file for COMPANY.cards.
     const { readFile } = await import('node:fs/promises')
-    applyHq(JSON.parse(await readFile(path, 'utf8')))
+    return hqOf(await readFile(path, 'utf8'))
   } catch {
-    /* no HQ config on this machine: settings and neutral defaults */
+    return null
   }
+}
+
+/**
+ * One HQ config from this Mac's file and the ssh host's (a MacBook reads the mini's, so it needs no file of
+ * its own). The host's values win: its paths are the ones the commands run with over ssh, and it is the copy
+ * that `agent-kit orca install` keeps current. `sshHost` is the exception: only this Mac can say it.
+ */
+export function mergeHq(local: Hq | null, host: Hq | null): Hq {
+  const { sshHost: _, ...fromHost } = host ?? {}
+  return { ...(local ?? {}), ...fromHost, sshHost: local?.sshHost }
+}
+
+/** Reads the HQ config when there is one; a missing or broken file leaves the values as they are. */
+export async function loadCompany(path: string = hqConfigPath()): Promise<void> {
+  const hq = await readHq(path)
+  if (hq) applyHq(hq)
 }
