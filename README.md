@@ -53,10 +53,10 @@ under `claude --agent`). A repo that gates every session wires it in its own
    `loop` is read by the `dev-loop` skill, not the CLI: `verify` is the local
    check before a PR, `docs` the extra one when docs or skills changed, `gate`
    an optional script that reports what the branch still owes (`null` when
-   hooks do that job). Four more blocks belong to skills: `review` (`media`, the command the `result-pitch` skill uploads its video and screenshots with; README "Review list"), `carousel` (the brands
+   hooks do that job). Five more blocks belong to skills: `review` (`media`, the command the `result-pitch` skill uploads its video and screenshots with; README "Review list"), `carousel` (the brands
    folder, where Playwright lives), `ads` (the landing-page register and the
-   URL pattern per brand, for `ads-landingpage`) and `unslop` (`voice`, the
-   repo's voice file, default `docs/agent-kit/voice.md`).
+   URL pattern per brand, for `ads-landingpage`), `unslop` (`voice`, the
+   repo's voice file, default `docs/agent-kit/voice.md`), and `security` (hosts, mail domains, GitHub org, report folder and provider commands for `security-report`; the skill's `references/config.md` lists every key).
 
    `daylog` is read by `agent-kit daylog collect` and the `daily-log` skill:
 
@@ -217,7 +217,7 @@ The directory name is the install key, so skills are not renamed here. The table
 | Area | Skills |
 |------|--------|
 | Ship | `dev-loop` (branch to green PR), `pr`, `ci`, `bugfix`, `result-pitch` (the owner ships it without reading code: user benefit, complexity and why it is worth it, risk and undo, a recommendation, with a video and desktop and phone screenshots of the real app; checked by `agent-kit review check`) |
-| Review | `review-code`, `review-api` (REST and MCP scorecards; the MCP half scores against `mcp-design`), `legal-review` (DE/EU, not legal advice), `onboarding-review` |
+| Review | `review-code`, `review-api` (REST and MCP scorecards; the MCP half scores against `mcp-design`), `legal-review` (DE/EU, not legal advice), `onboarding-review`, `security-report` (a monthly posture report from collected evidence: mail auth, security.txt, TLS and headers, exposed paths, GitHub access, vulnerable dependencies, leaked secrets, the repo's own provider checks; a delta against last month, an access review, one ticket per new root cause; `scripts/collect.mjs` gathers the evidence from the `security` block) |
 | Harness | `improve` (a mistake becomes a guardrail), `retro` (up to three `improve` proposals) |
 | Build | `scaffold` (a new app on this kit's stack, Python services included), `design`, `mcp-design` (an MCP server for agents: tool budget and a small surface on one URL, names, descriptions, response shapes, errors that teach, write safety, scopes, contract tests and evals; `scripts/tool-budget.mjs` measures a tool list), `data-schema` (schemas and migrations on any engine: the house rules, routing to the official Postgres, Supabase, Cloudflare and Convex skills, a reference per engine with only what those lack; checked by `agent-kit migrations`) |
 | Write | `copywriting`, `unslop` (runs on every user-facing text before it ships: AI-sounding prose in German and English, specifics first, platform limits, a voice file per repo that learns from edits), `product-changelog`, `daily-log` (one short log a day of what is worth sharing, each entry with its why; fed by `agent-kit daylog collect`, a cheap digest, led by a per-product Stats block when configured) |
