@@ -77,11 +77,37 @@
         "ref": "main",
         "path": "orca/plugins/human-in-the-loop"
       },
-      "description": "Whose turn every task is: the one thing that is next for the owner in full, then a queue (specs, designs and results to approve, agents' questions, the board's You: tasks), beside the tasks agents work on or are stuck on with what the CEO does about each, and what was handed back today. From the work board, Orca's own worktrees and GitHub. Company values come from the HQ config that agent-kit orca install writes.",
+      "description": "Whose turn every task is, for one company at a time: the one thing that is next for the owner in full, then a queue (specs, designs and results to approve, agents' questions, the board's You: tasks), beside the tasks agents work on or are stuck on with what the CEO does about each, and what was handed back today. From the work board, Orca's own worktrees and GitHub, only the company's repos. Company values come from the HQ config that agent-kit orca install writes; a MacBook reads it from the mini, and switches between companies when paired with several.",
       "categories": [
         "agent-kit"
       ],
       "releases": [
+        {
+          "version": "0.12.0",
+          "commit": "acd5c7db26bb9a2e1cec10212f11815c868755d5",
+          "contentHash": "a8f25378c184f4d122dbf0a3db5580a305475f3e9b3bb68735e4b5f59d03e426",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.248",
+          "name": "Human in the loop",
+          "contributes": [
+            {
+              "kind": "panels",
+              "name": "Human in the loop"
+            },
+            {
+              "kind": "commands",
+              "name": "Waiting for you"
+            },
+            {
+              "kind": "statusBarItems",
+              "name": "Waiting for you"
+            }
+          ],
+          "capabilities": [
+            "storage:own",
+            "settings:own"
+          ]
+        },
         {
           "version": "0.11.0",
           "commit": "c829e09a33db5f0853378b247e688af308eea9e1",
@@ -210,6 +236,59 @@
           "capabilities": [
             "storage:own",
             "settings:own"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "biering.maelstrom-theme",
+      "source": {
+        "kind": "git",
+        "url": "https://github.com/biering/agent-kit.git",
+        "ref": "main",
+        "path": "orca/themes/maelstrom"
+      },
+      "description": "Maelstrom for Orca: app, terminal and file-icon themes (dark and light) plus Hanken Grotesk and JetBrains Mono. Built by agent-kit from the repo's brand tokens.",
+      "categories": [
+        "agent-kit"
+      ],
+      "releases": [
+        {
+          "version": "1.0.0",
+          "commit": "acd5c7db26bb9a2e1cec10212f11815c868755d5",
+          "contentHash": "797c86428bea7637bb6c9b118ee832cc4d4334187207964b9a44d36e1baecfc7",
+          "execution": "data",
+          "minimumOrca": "1.4.253",
+          "name": "Maelstrom Theme",
+          "contributes": [
+            {
+              "kind": "themes",
+              "name": "Maelstrom Dark"
+            },
+            {
+              "kind": "themes",
+              "name": "Maelstrom Light"
+            },
+            {
+              "kind": "terminalThemes",
+              "name": "Maelstrom Dark"
+            },
+            {
+              "kind": "terminalThemes",
+              "name": "Maelstrom Light"
+            },
+            {
+              "kind": "iconThemes",
+              "name": "Maelstrom Icons"
+            },
+            {
+              "kind": "fonts",
+              "name": "Hanken Grotesk"
+            },
+            {
+              "kind": "fonts",
+              "name": "JetBrains Mono"
+            }
           ]
         }
       ]
